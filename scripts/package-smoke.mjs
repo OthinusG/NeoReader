@@ -86,6 +86,16 @@ try {
   });
   if (agent.error) throw agent.error;
   assert.equal(agent.status, 0, "Packaged pi worker smoke failed");
+  // Verify the ACP bundle resolves inside the archive without starting a real CLI.
+  const acp = spawnSync(electron, [join(resources, "agent.asar/dist/qoder-acp.mjs")], {
+    cwd: temporary,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    input: "",
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  if (acp.error) throw acp.error;
+  assert.equal(JSON.parse(acp.stdout).code, "invalid_request");
   const token = randomBytes(32).toString("hex");
   child = spawn(
     join(resources, "bin", `neoread-server${windows ? ".exe" : ""}`),
