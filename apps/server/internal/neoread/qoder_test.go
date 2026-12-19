@@ -624,3 +624,58 @@ func TestQoderScopedFiles(t *testing.T) {
 		t.Fatalf("expected two audited calls, got %d", len(chat.Tools))
 	}
 }
+
+func TestQoderTerminalApproval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix printf fixture")
+	}
+	root, err := openScopedWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	run := &chatRun{changed: make(chan struct{})}
+	run.record.SessionID = "session"
+	run.record.ApprovalPolicy = "each"
+	ctx := context.WithValue(t.Context(), chatSteerKey{}, &chatSteerBridge{run: run})
+	r := qoderWorkerRequest{root: root, chat: &chatInput{SessionID: "session"}, WorkPermission: workWorkspaceWrite}
+	e := qoderWorkerEvent{Name: "create", Command: "/usr/bin/printf", Arguments: []string{"hello"}, Limit: 3}
+	if r.canRunTerminal(ctx) {
+		t.Fatal("scoped terminal")
+	}
+	r.WorkPermission = workFullAccess
+	if r.canRunTerminal(t.Context()) {
+		t.Fatal("missing approval channel")
+	}
+	for _, decision := range []string{"deny", "approve"} {
+		changed := run.changed
+		go func() {
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return
+			}
+			run.mu.Lock()
+			defer run.mu.Unlock()
+			for _, pending := range run.approvals {
+				pending.answer <- decision
+			}
+		}()
+		term, err := r.startTerminal(ctx, e)
+		if decision == "deny" {
+			if err == nil {
+				term.stop()
+				t.Fatal("ignored denial")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer term.stop()
+		<-term.done
+		if term.exit != 0 || string(term.output) != "llo" || !term.truncated {
+			t.Fatal("unexpected output")
+		}
+	}
+}

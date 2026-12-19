@@ -30,6 +30,7 @@ type qoderPromptBlock struct {
 }
 
 type qoderWorkerRequest struct {
+	Terminal           bool `json:"terminal,omitempty"`
 	root               *os.Root
 	chat               *chatInput
 	WorkPermission     string             `json:"workPermission,omitempty"`
@@ -42,21 +43,25 @@ type qoderWorkerRequest struct {
 }
 
 type qoderWorkerEvent struct {
-	Path       string  `json:"path"`
-	Content    *string `json:"content"`
-	Type       string  `json:"type"`
-	SessionID  string  `json:"sessionId"`
-	Loaded     bool    `json:"loaded"`
-	Delta      string  `json:"delta"`
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Title      string  `json:"title"`
-	Target     string  `json:"target"`
-	Kind       string  `json:"kind"`
-	Status     string  `json:"status"`
-	StopReason string  `json:"stopReason"`
-	Code       string  `json:"code"`
-	Message    string  `json:"message"`
+	Command    string   `json:"command"`
+	Arguments  []string `json:"args"`
+	Limit      int      `json:"limit"`
+	TerminalID string   `json:"terminalId"`
+	Path       string   `json:"path"`
+	Content    *string  `json:"content"`
+	Type       string   `json:"type"`
+	SessionID  string   `json:"sessionId"`
+	Loaded     bool     `json:"loaded"`
+	Delta      string   `json:"delta"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Title      string   `json:"title"`
+	Target     string   `json:"target"`
+	Kind       string   `json:"kind"`
+	Status     string   `json:"status"`
+	StopReason string   `json:"stopReason"`
+	Code       string   `json:"code"`
+	Message    string   `json:"message"`
 }
 
 var errQoderLoadFailed = errors.New("qoder session load failed")
@@ -181,6 +186,9 @@ func runQoderWorker(ctx context.Context, workspace, runID string, request qoderW
 		return qoderWorkerEvent{}, generationError(ErrorConfiguration, "无法启动 Qoder CN CLI 运行环境")
 	}
 	slog.InfoContext(ctx, "qoder.worker.start", "runId", runID, "pid", cmd.Process.Pid)
+	request.Terminal = request.canRunTerminal(ctx)
+	var active *qoderTerminal
+	defer func() { active.stop() }()
 	payload, err := json.Marshal(request)
 	if err != nil {
 		_ = cmd.Process.Kill()
@@ -214,12 +222,18 @@ func runQoderWorker(ctx context.Context, workspace, runID string, request qoderW
 				scanErr = errQoderWorkerProtocol
 				break
 			}
-			if event.Type == "workspace" {
+			if event.Type == "workspace" || event.Type == "terminal" {
 				if gotTerminal || event.ID == "" {
 					scanErr = errQoderWorkerProtocol
 					break
 				}
-				content, ok := request.workspaceFile(ctx, event)
+				var content string
+				var ok bool
+				if event.Type == "terminal" {
+					content, ok = request.terminalRequest(ctx, &active, event)
+				} else {
+					content, ok = request.workspaceFile(ctx, event)
+				}
 				scanErr = json.NewEncoder(stdin).Encode(map[string]any{"type": "workspace", "id": event.ID, "ok": ok, "content": content})
 				if scanErr != nil {
 					break

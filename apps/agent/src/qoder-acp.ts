@@ -22,6 +22,7 @@ type PromptBlock =
 
 type StartRequest = {
   workPermission: string;
+  terminal: boolean;
   executable: string;
   cwd: string;
   mcpConfig: string | null;
@@ -31,6 +32,7 @@ type StartRequest = {
 };
 
 type WorkerEvent =
+  | { type: "terminal"; id: string; name: string; terminalId?: string; command?: string; args?: string[]; limit?: number }
   | { type: "workspace"; id: string; name: string; path: string; content?: string }
   | { type: "ready"; sessionId: string; loaded: boolean }
   | { type: "text"; delta: string }
@@ -190,6 +192,7 @@ function parseStart(raw: unknown): StartRequest {
       throw new RequestError(-32602, "prompt too large");
   }
   return {
+    terminal: data.terminal === true,
     workPermission: typeof data.workPermission === "string" ? data.workPermission : "",
     executable,
     cwd,
@@ -422,16 +425,31 @@ async function main(): Promise<void> {
     const mode = request?.workPermission;
     if (!collecting || session !== sessionId || !isAbsolute(path) ||
         !(writable(mode) || (content === undefined && mode === "read-only"))) return deny();
+    return hostRequest({ type: "workspace", path, content,
+      name: content === undefined ? "workspace_read" : "workspace_write" });
+  };
+  const hostRequest = (event: Omit<Extract<WorkerEvent, { type: "workspace" }>, "id"> |
+    Omit<Extract<WorkerEvent, { type: "terminal" }>, "id">) => {
     const id = String(++sequence);
     return new Promise<string>((resolve, reject) => {
       pending.set(id, (value) => {
         pending.delete(id);
-        if (value === undefined) reject(new RequestError(-32000, "工作区文件请求失败或未授权"));
+        if (value === undefined) reject(new RequestError(-32000, "工作区请求失败或未授权"));
         else resolve(value);
       });
-      writeEvent({ type: "workspace", id, path, content,
-        name: content === undefined ? "workspace_read" : "workspace_write" });
+      writeEvent({ ...event, id });
     });
+  };
+  const terminal = (session: string, name: string, terminalId: string) => {
+    if (!collecting || !request?.terminal || session !== sessionId) return deny();
+    return hostRequest({ type: "terminal", name, terminalId });
+  };
+  const output = async (session: string, id: string) => {
+    const data = record(JSON.parse(await terminal(session, "output", id)));
+    if (!data || typeof data.output !== "string") return deny();
+    const status = record(data.exitStatus);
+    return { output: data.output, truncated: data.truncated === true,
+      exitStatus: typeof status?.exitCode === "number" ? { exitCode: status.exitCode } : null };
   };
 
   const permission = (
@@ -492,11 +510,30 @@ async function main(): Promise<void> {
       await workspaceFile(params.sessionId, params.path, params.content);
       return {};
     })
-    .onRequest(methods.client.terminal.create, deny)
-    .onRequest(methods.client.terminal.output, deny)
-    .onRequest(methods.client.terminal.release, deny)
-    .onRequest(methods.client.terminal.waitForExit, deny)
-    .onRequest(methods.client.terminal.kill, deny)
+    .onRequest(methods.client.terminal.create, async ({ params }) => {
+      if (!collecting || !request?.terminal || params.sessionId !== sessionId ||
+          params.env?.length || (params.cwd && params.cwd !== request.cwd)) return deny();
+      const terminalId = await hostRequest({ type: "terminal", name: "create",
+        command: params.command, args: params.args, limit: params.outputByteLimit ?? 98304 });
+      return { terminalId };
+    })
+    .onRequest(methods.client.terminal.output, ({ params }) => output(params.sessionId, params.terminalId))
+    .onRequest(methods.client.terminal.release, async ({ params }) => {
+      await terminal(params.sessionId, "release", params.terminalId);
+      return {};
+    })
+    .onRequest(methods.client.terminal.waitForExit, async ({ params }) => {
+      while (collecting) {
+        const { exitStatus } = await output(params.sessionId, params.terminalId);
+        if (exitStatus) return exitStatus;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      return deny();
+    })
+    .onRequest(methods.client.terminal.kill, async ({ params }) => {
+      await terminal(params.sessionId, "kill", params.terminalId);
+      return {};
+    })
     .onRequest(methods.client.elicitation.create, deny)
     .onNotification(methods.client.elicitation.complete, () => {})
     .onNotification(methods.client.auth.statusUpdate, () => {});
@@ -757,7 +794,7 @@ async function main(): Promise<void> {
             readTextFile: start.workPermission === "read-only" || writable(start.workPermission),
             writeTextFile: writable(start.workPermission),
           },
-          terminal: false,
+          terminal: start.terminal,
         },
         clientInfo: { name: "neoread", version: "0.14.1" },
       });
