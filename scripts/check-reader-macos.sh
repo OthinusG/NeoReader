@@ -21,9 +21,12 @@ for (const name of ["first", "second", "third"]) {
 }
 JS
 )
+# New libraries include a sample paper. Match only the synthetic document IDs.
+ids="$(shasum -a 256 "$profile/"*.pdf | cut -c1-32 | sed "s/.*/'&'/" | paste -sd, -)"
+query="SELECT count(*) FROM documents WHERE type='pdf' AND id IN ($ids)"
 wait_for_documents() {
   for ((i=0; i<90; i++)); do
-    if [[ -f "$db" && "$(sqlite3 -readonly "$db" "SELECT count(*) FROM documents WHERE type='pdf'")" == "$1" ]]; then
+    if [[ -f "$db" && "$(sqlite3 -readonly "$db" "$query")" == "$1" ]]; then
       return
     fi
     sleep 1
@@ -52,7 +55,11 @@ wait_for_documents 3
 osascript -e 'tell application id "io.github.cynicalight.neoread" to quit'
 for ((i=0; i<30; i++)); do
   if ! pgrep -f "$app/Contents/" >/dev/null; then
-    [[ "$(sqlite3 -readonly "$db" 'SELECT count(*) FROM documents')" == 3 ]]
+    [[ "$(sqlite3 -readonly "$db" "$query")" == 3 ]]
+    for pdf in "$profile/"*.pdf; do
+      id="$(shasum -a 256 "$pdf" | cut -c1-32)"
+      cmp "$pdf" "$(dirname "$db")/papers/$id.pdf"
+    done
     exit 0
   fi
   sleep 1
