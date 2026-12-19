@@ -25,7 +25,7 @@ NeoRead 是本地优先的 PDF / EPUB 阅读器。Electron 负责窗口、文件
 - 每个 Qoder 进程使用独立临时目录（0700）与会话 MCP 配置（0600），`--strict-mcp-config` 仅加载 NeoRead PDF MCP；Token、服务地址与当前文档 ID 仅经子进程环境传入，日志不含凭据与正文。
 - 会话优先按 `ACPSessionID` 调用 `session/load` 并继续使用会话级 MCP 配置；加载失败或 CLI 不支持恢复且尚未产生可见输出时，仅回退一次为新 ACP 会话，保留 NeoRead 侧消息与来源状态。
 - PDF MCP 为只读 stdio bridge，默认仅访问当前文档，提供七个工具：当前文档信息、目录、全文检索、页/范围文本、页图、当前选区、批注。结果携带现有 `Location`/`blockId`/`quote` 并以 `neoread://` 支持回跳；页图复用既有 PDFium 渲染缓存。
-- 权限：默认拒绝文件系统、终端与未知工具；仅 NeoRead 只读 PDF MCP 调用可放行；后续映射到 Work 显式目录授权与分级权限，默认目录为空受限目录，不默认使用用户主目录。用户明确选择的工作区可复用现有 Work 授权、审批与审计。
+- 权限：默认拒绝文件系统、终端与未知工具；仅 NeoRead 只读 PDF MCP 调用可放行；文档 Work 会话按显式目录及权限提供受限文件操作，默认目录为空受限目录，不默认使用用户主目录。用户明确选择的工作区可复用现有 Work 授权、审批与审计。
 
 ## 数据兼容与验证
 
@@ -35,7 +35,7 @@ NeoRead 是本地优先的 PDF / EPUB 阅读器。Electron 负责窗口、文件
 
 ## Phase 3–4 acceptance
 
-- Keep Qoder in its private temporary directory. Only an active session's exact, current rawInput.toolName may select allow_once. Never infer authority from cached metadata or display titles.
+- Use a private directory for ordinary reading and the selected root for document Work sessions. Only an active session's exact, current rawInput.toolName may select allow_once. Never infer authority from cached metadata or display titles.
 - Test spoofed titles, wrong sessions, denied requests and cancellation using mock ACP. Check the existing Go PDF MCP scope tests and run typecheck, tests and a full build in CI without a CLI login.
 - For explicit Work sessions, broker ACP fs requests over the private worker pipe through Go's scoped workspace and existing tool audit. Reject paths outside the root, partial files and unapproved writes. Do not grant shell execution without a usable approval flow.
 - Advertise one terminal only for a trusted full-access document workspace and a run requesting per-command approval (each). Reuse chatRun.approve, Work audit and Pi process group cleanup. Restrict cwd to the selected root, reject environment overrides, cap output and cancel children on exit. Test denial and approved execution with an isolated process.
