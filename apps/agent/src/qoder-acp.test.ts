@@ -73,6 +73,11 @@ const handlePrompt = (message) => {
     return;
   }
   pendingPrompt = message.id;
+  if (mode === "workspace") {
+    sendClientRequest("read", "fs/read_text_file", {sessionId, path: process.cwd() + "/notes.txt", line: 2, limit: 1});
+    sendClientRequest("write", "fs/write_text_file", {sessionId, path: process.cwd() + "/notes.txt", content: "edit"});
+    return;
+  }
   if (mode === "permissions") {
     sendClientRequest("perm-1", "session/request_permission", {
       sessionId,
@@ -303,6 +308,9 @@ function spawnWorker(mode: string, trace: string): WorkerSession {
       try {
         const parsed: unknown = JSON.parse(line);
         if (isRecord(parsed) && typeof parsed.type === "string") {
+          if (parsed.type === "workspace" && parsed.name === "workspace_read") {
+            child.stdin.write(JSON.stringify({ type: "workspace", id: parsed.id, ok: true, content: "first\nsecond" }) + "\n");
+          }
           events.push(parsed as WorkerEvent);
         }
       } catch {
@@ -572,6 +580,19 @@ describe("qoder-acp worker", () => {
     expect(requestMethods(readTrace(unsupportedTrace))).not.toContain(
       "session/load",
     );
+  });
+
+  it("routes scoped reads to the host and denies read-only writes", async () => {
+    const trace = join(tempRoot, "workspace.jsonl");
+    const result = await runWorker(
+      JSON.stringify({ ...startRequest(fakeACP, makeCwd()), workPermission: "read-only" }),
+      "workspace",
+      trace,
+    );
+    expect(result.code).toBe(0);
+    const entries = readTrace(trace);
+    expect(entries.find((e) => e.id === "read")?.result).toEqual({ content: "second" });
+    expect(entries.find((e) => e.id === "write")?.error).toMatchObject({ code: -32601 });
   });
 
   it("allows only READ_ONLY PDF MCP permissions with allow_once", async () => {

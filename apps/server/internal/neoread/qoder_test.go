@@ -587,3 +587,40 @@ func TestQoderToolActivityMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestQoderScopedFiles(t *testing.T) {
+	dir := t.TempDir()
+	root, err := openScopedWorkspace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	chat := &chatInput{server: testServer(t), WorkDirectory: dir, WorkPermission: workReadOnly}
+	request := qoderWorkerRequest{root: root, chat: chat, WorkPermission: chat.WorkPermission}
+	text := "notes"
+	event := qoderWorkerEvent{Path: filepath.Join(dir, "notes.txt"), Name: "workspace_write", Content: &text}
+	if _, ok := request.workspaceFile(t.Context(), event); ok {
+		t.Fatal("read-only write")
+	}
+	request.WorkPermission, chat.WorkPermission = workWorkspaceWrite, workWorkspaceWrite
+	if _, ok := request.workspaceFile(t.Context(), event); !ok {
+		t.Fatal("write")
+	}
+	event.Name, event.Content = "workspace_read", nil
+	if got, ok := request.workspaceFile(t.Context(), event); !ok || got != text {
+		t.Fatal("read")
+	}
+	event.Path = filepath.Join(dir, "..", "outside.txt")
+	if _, ok := request.workspaceFile(t.Context(), event); ok {
+		t.Fatal("outside read")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	event.Path = filepath.Join(dir, "notes.txt")
+	if _, ok := request.workspaceFile(ctx, event); ok {
+		t.Fatal("cancelled read")
+	}
+	if len(chat.Tools) != 2 {
+		t.Fatalf("expected two audited calls, got %d", len(chat.Tools))
+	}
+}

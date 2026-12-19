@@ -21,6 +21,7 @@ type PromptBlock =
   | { type: "image"; data: string; mimeType: string };
 
 type StartRequest = {
+  workPermission: string;
   executable: string;
   cwd: string;
   mcpConfig: string | null;
@@ -30,6 +31,7 @@ type StartRequest = {
 };
 
 type WorkerEvent =
+  | { type: "workspace"; id: string; name: string; path: string; content?: string }
   | { type: "ready"; sessionId: string; loaded: boolean }
   | { type: "text"; delta: string }
   | { type: "reasoning"; delta: string }
@@ -188,6 +190,7 @@ function parseStart(raw: unknown): StartRequest {
       throw new RequestError(-32602, "prompt too large");
   }
   return {
+    workPermission: typeof data.workPermission === "string" ? data.workPermission : "",
     executable,
     cwd,
     mcpConfig,
@@ -411,6 +414,26 @@ async function main(): Promise<void> {
       "NeoRead ACP 客户端未授权文件系统、终端或交互请求",
     );
   };
+  let sequence = 0;
+  const pending = new Map<string, (content?: string) => void>();
+  const writable = (mode?: string) =>
+    ["workspace-write", "workspace-native", "full-access"].includes(mode ?? "");
+  const workspaceFile = (session: string, path: string, content?: string) => {
+    const mode = request?.workPermission;
+    if (!collecting || session !== sessionId || !isAbsolute(path) ||
+        !(writable(mode) || (content === undefined && mode === "read-only"))) return deny();
+    const id = String(++sequence);
+    return new Promise<string>((resolve, reject) => {
+      pending.set(id, (value) => {
+        pending.delete(id);
+        if (value === undefined) reject(new RequestError(-32000, "工作区文件请求失败或未授权"));
+        else resolve(value);
+      });
+      writeEvent({ type: "workspace", id, path, content,
+        name: content === undefined ? "workspace_read" : "workspace_write" });
+    });
+  };
+
   const permission = (
     params: RequestPermissionRequest,
   ): { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } } => {
@@ -459,8 +482,16 @@ async function main(): Promise<void> {
     .onRequest(methods.client.session.requestPermission, ({ params }) =>
       permission(params),
     )
-    .onRequest(methods.client.fs.readTextFile, deny)
-    .onRequest(methods.client.fs.writeTextFile, deny)
+    .onRequest(methods.client.fs.readTextFile, async ({ params }) => {
+      const content = await workspaceFile(params.sessionId, params.path);
+      const start = (params.line ?? 1) - 1;
+      return { content: content.split("\n").slice(start,
+        params.limit == null ? undefined : start + params.limit).join("\n") };
+    })
+    .onRequest(methods.client.fs.writeTextFile, async ({ params }) => {
+      await workspaceFile(params.sessionId, params.path, params.content);
+      return {};
+    })
     .onRequest(methods.client.terminal.create, deny)
     .onRequest(methods.client.terminal.output, deny)
     .onRequest(methods.client.terminal.release, deny)
@@ -650,6 +681,9 @@ async function main(): Promise<void> {
       return;
     }
     const control = record(parsed);
+    if (control?.type === "workspace" && typeof control.id === "string") {
+      pending.get(control.id)?.(control.ok === true && typeof control.content === "string" ? control.content : undefined);
+    }
     if (control?.type === "cancel") requestCancel();
   };
 
@@ -719,7 +753,10 @@ async function main(): Promise<void> {
       const initialized = await conn.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
+          fs: {
+            readTextFile: start.workPermission === "read-only" || writable(start.workPermission),
+            writeTextFile: writable(start.workPermission),
+          },
           terminal: false,
         },
         clientInfo: { name: "neoread", version: "0.14.1" },

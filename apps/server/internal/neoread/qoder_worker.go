@@ -30,6 +30,9 @@ type qoderPromptBlock struct {
 }
 
 type qoderWorkerRequest struct {
+	root               *os.Root
+	chat               *chatInput
+	WorkPermission     string             `json:"workPermission,omitempty"`
 	Executable         string             `json:"executable"`
 	Cwd                string             `json:"cwd"`
 	MCPConfig          *string            `json:"mcpConfig"`
@@ -39,19 +42,21 @@ type qoderWorkerRequest struct {
 }
 
 type qoderWorkerEvent struct {
-	Type       string `json:"type"`
-	SessionID  string `json:"sessionId"`
-	Loaded     bool   `json:"loaded"`
-	Delta      string `json:"delta"`
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Title      string `json:"title"`
-	Target     string `json:"target"`
-	Kind       string `json:"kind"`
-	Status     string `json:"status"`
-	StopReason string `json:"stopReason"`
-	Code       string `json:"code"`
-	Message    string `json:"message"`
+	Path       string  `json:"path"`
+	Content    *string `json:"content"`
+	Type       string  `json:"type"`
+	SessionID  string  `json:"sessionId"`
+	Loaded     bool    `json:"loaded"`
+	Delta      string  `json:"delta"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Title      string  `json:"title"`
+	Target     string  `json:"target"`
+	Kind       string  `json:"kind"`
+	Status     string  `json:"status"`
+	StopReason string  `json:"stopReason"`
+	Code       string  `json:"code"`
+	Message    string  `json:"message"`
 }
 
 var errQoderLoadFailed = errors.New("qoder session load failed")
@@ -209,6 +214,18 @@ func runQoderWorker(ctx context.Context, workspace, runID string, request qoderW
 				scanErr = errQoderWorkerProtocol
 				break
 			}
+			if event.Type == "workspace" {
+				if gotTerminal || event.ID == "" {
+					scanErr = errQoderWorkerProtocol
+					break
+				}
+				content, ok := request.workspaceFile(ctx, event)
+				scanErr = json.NewEncoder(stdin).Encode(map[string]any{"type": "workspace", "id": event.ID, "ok": ok, "content": content})
+				if scanErr != nil {
+					break
+				}
+				continue
+			}
 			if event.terminal() {
 				terminal, gotTerminal = event, true
 			}
@@ -290,4 +307,49 @@ func qoderWorkerError(event qoderWorkerEvent) error {
 	default:
 		return generationError(ErrorUpstream, message)
 	}
+}
+
+func (r qoderWorkerRequest) workspaceFile(ctx context.Context, e qoderWorkerEvent) (string, bool) {
+	if r.root == nil || r.chat == nil || ctx.Err() != nil || !filepath.IsAbs(e.Path) {
+		return "", false
+	}
+	path, err := filepath.Rel(r.root.Name(), e.Path)
+	if err != nil || !filepath.IsLocal(path) {
+		return "", false
+	}
+	permission := r.WorkPermission
+	if grantsNativeTools(permission) {
+		permission = workWorkspaceWrite
+	}
+	args := map[string]string{"path": path}
+	switch e.Name {
+	case "workspace_read":
+	case "workspace_write":
+		if permission != workWorkspaceWrite || e.Content == nil {
+			return "", false
+		}
+		args["content"] = *e.Content
+	default:
+		return "", false
+	}
+	result, err := r.chat.callScopedWorkspaceTool(ctx, r.root, permission, e.Name, json.RawMessage(jsonText(args)), id())
+	if err != nil || len(result) != 1 {
+		return "", false
+	}
+	block, ok := result[0].(map[string]string)
+	var reply struct {
+		Content    *string
+		NextOffset *int
+		Saved      bool
+	}
+	if !ok || json.Unmarshal([]byte(block["text"]), &reply) != nil || reply.NextOffset != nil {
+		return "", false
+	}
+	if e.Name == "workspace_write" {
+		return "", reply.Saved
+	}
+	if reply.Content == nil {
+		return "", false
+	}
+	return *reply.Content, true
 }

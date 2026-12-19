@@ -43,8 +43,8 @@ func qoderChatGuard(c *chatInput) error {
 	if c.WebSearch {
 		return generationError(ErrorCapability, "Qoder CN CLI 暂不支持联网搜索，请关闭联网搜索后重试")
 	}
-	if c.WorkDirectory != "" {
-		return generationError(ErrorCapability, "Qoder CN CLI 暂不支持 Work 工作区，请在设置中切换其他 Agent")
+	if c.WorkDirectory != "" && !validWorkPermission(c.WorkPermission) {
+		return generationError(ErrorCapability, "请重新选择工作区权限")
 	}
 	if c.AutomationID != "" {
 		return generationError(ErrorCapability, "Qoder CN CLI 暂不支持自动化运行")
@@ -170,6 +170,15 @@ func qoderAdapterError(ctx context.Context, err error) error {
 
 func (a qoderProviderAdapter) streamDocumentAgent(ctx context.Context, cli string, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
 	a2 := in.Chat.Agent
+	var root *os.Root
+	if in.Chat.WorkDirectory != "" {
+		var err error
+		root, err = openScopedWorkspace(in.Chat.WorkDirectory)
+		if err != nil {
+			return GenerateResult{}, generationError(ErrorPermission, err.Error())
+		}
+		defer root.Close()
+	}
 	if a2 == nil || a2.server == nil || a2.corpus == nil || a2.corpus.DocumentID == "" {
 		return GenerateResult{}, generationError(ErrorConfiguration, "Qoder CN CLI 无法准备文档工具")
 	}
@@ -252,6 +261,11 @@ func (a qoderProviderAdapter) streamDocumentAgent(ctx context.Context, cli strin
 			MCPConfig:          &mcpPath,
 			Prompt:             blocks,
 			HandshakeTimeoutMs: qoderHandshakeTimeoutMs,
+		}
+		if root != nil {
+			request.root, request.chat = root, in.Chat
+			request.WorkPermission = in.Chat.WorkPermission
+			request.Cwd = root.Name()
 		}
 		if sessionID != "" {
 			request.SessionID = &sessionID
