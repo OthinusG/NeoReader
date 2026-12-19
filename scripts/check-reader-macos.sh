@@ -4,7 +4,9 @@ set -euo pipefail
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname)" == Darwin ]]
 app="$PWD/release/mac-arm64/NeoRead.app"
 profile="$(mktemp -d)"
-db="$profile/library/neoread.sqlite"
+# Electron's browser profile switch does not guarantee app.getPath("userData").
+db="$HOME/Library/Application Support/NeoRead/library/neoread.sqlite"
+[[ ! -e "$db" ]]
 plutil -extract CFBundleDocumentTypes json -o - "$app/Contents/Info.plist" |
   node -e 'require("node:assert")(JSON.parse(require("node:fs").readFileSync(0)).some(d => d.LSItemContentTypes.includes("com.adobe.pdf") && d.LSHandlerRank === "Alternate"))'
 (
@@ -29,7 +31,21 @@ wait_for_documents() {
   echo "Timed out waiting for $1 imported PDFs" >&2
   exit 1
 }
-open -a "$app" "$profile/first.pdf" --args "--user-data-dir=$profile"
+open -a "$app" "$profile/first.pdf"
+for ((i=0; i<60; i++)); do
+  if [[ -f "$db" ]]; then break; fi
+  server="$(pgrep -f "$app/Contents/Resources/bin/neoread-server" | head -1 || true)"
+  if [[ -n "$server" ]]; then
+    actual="$(lsof -p "$server" -Fn | sed -n 's/^n\(.*\/library\/neoread.sqlite\)$/\1/p' | head -1 || true)"
+    if [[ -n "$actual" ]]; then db="$actual"; break; fi
+  fi
+  sleep 1
+done
+if [[ ! -f "$db" ]]; then
+  echo "NeoRead did not create the hosted runner library" >&2
+  pgrep -fl "$app/Contents/" | cut -d' ' -f1 || true
+  exit 1
+fi
 wait_for_documents 1
 open -a "$app" "$profile/"*.pdf
 wait_for_documents 3
