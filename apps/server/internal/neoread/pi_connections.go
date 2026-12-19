@@ -27,6 +27,11 @@ type piProviderSpec struct {
 
 var piProviderOrder = []string{"codex", "claude", "kimi"}
 
+func isPiProvider(provider string) bool {
+	_, ok := piProviders[provider]
+	return ok
+}
+
 var piProviders = map[string]piProviderSpec{
 	"codex":  {"openai", "https://api.openai.com/v1", "responses"},
 	"claude": {"anthropic", "https://api.anthropic.com/v1", "anthropic"},

@@ -246,6 +246,7 @@ async function startServer() {
         NEOREAD_PROCESSOR: app.isPackaged
           ? join(process.resourcesPath, "processor", "main.mjs")
           : join(root, "processor", "dist", "main.mjs"),
+        NEOREAD_CLI: bundledBinary("neoread"),
       },
       stdio: ["pipe", "pipe", "pipe"],
     },

@@ -57,6 +57,10 @@ type Server struct {
 	Store                  *Store
 	Token                  string
 	Web                    string
+	baseURL                string
+	pdfMCPMu               sync.Mutex
+	pdfMCPScopes           map[string]pdfMCPScope
+	pdfMCPClosed           bool
 	aiMu                   sync.Mutex
 	documentMu             sync.Mutex
 	documentClosed         bool
@@ -72,31 +76,31 @@ type Server struct {
 	translationSubscribers map[string]map[chan translationEvent]struct{}
 	translationPreviews    map[translationPreviewKey]*TranslationBlock
 	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
-	processingMu           sync.Mutex
+	conversionMu   sync.Mutex
+	conversionRuns map[string]map[*conversionRun]struct{}
+	processingMu   sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	gpuAbsenceLogged       atomic.Bool
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	gpuAbsenceLogged    atomic.Bool
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	modelMu             sync.Mutex
+	modelCache          map[string]modelCatalogEntry
+	modelLoads          map[string]*modelCatalogLoad
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
+	capabilityRecheckMu sync.Mutex
+	capabilityRechecks  map[string]capabilityRecheck
 }
 
 func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
@@ -304,6 +308,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/steer", s.steerSessionRun)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/approvals/{approval}", s.resolveApproval)
 	mux.HandleFunc("GET /api/providers", s.providers)
+	mux.HandleFunc("GET /api/ai/qoder-cli", s.qoderCLI)
 	mux.HandleFunc("POST /api/ai/auth/{provider}", s.loginPiProvider)
 	mux.HandleFunc("DELETE /api/ai/auth/{provider}", s.logoutPiProvider)
 	mux.HandleFunc("GET /api/documents/{id}/processing-usage", s.processingUsage)
@@ -394,6 +399,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		respond(w, 200, v)
 	})
+	mux.HandleFunc("POST /pdf-mcp", s.pdfMCP)
 	mux.HandleFunc("GET /pub/{cap}/{id}/{resource...}", s.resource)
 	if s.Web != "" {
 		mux.Handle("/", webAssets(s.Web))
@@ -1241,6 +1247,7 @@ func (s *Server) Close() {
 		}
 	}
 	s.documentMu.Unlock()
+	s.closePDFMCP()
 	s.piWorker.close()
 	s.workWorkers.close()
 	for _, task := range tasks {

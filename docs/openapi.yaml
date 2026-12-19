@@ -2898,7 +2898,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                        ["codex", "claude", "kimi", "api", "qoder"],
                                     },
                                   "attachments":
                                     {
@@ -3728,7 +3728,7 @@
                     "schema":
                       {
                         "type": "string",
-                        "enum": ["codex", "claude", "kimi", "api"],
+                        "enum": ["codex", "claude", "kimi", "api", "qoder"],
                       },
                   },
                   {
@@ -3766,6 +3766,28 @@
                     },
                   "400": { "description": "Unknown provider" },
                   "502": { "description": "Agent model discovery failed" },
+                },
+            },
+        },
+      "/api/ai/qoder-cli":
+        {
+          "get":
+            {
+              "summary": "Detect the Qoder CN CLI executable without reading its credentials or running status",
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Success",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/QoderCLIStatus" },
+                            },
+                        },
+                    },
                 },
             },
         },
@@ -6046,7 +6068,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["api", "codex", "claude", "kimi"],
+                                        ["api", "codex", "claude", "kimi", "qoder"],
                                     },
                                 },
                               "required": ["provider"],
@@ -6315,7 +6337,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                        ["codex", "claude", "kimi", "api", "qoder"],
                                     },
                                   "attachments":
                                     {
@@ -9682,7 +9704,7 @@
                   "id":
                     {
                       "type": "string",
-                      "enum": ["codex", "claude", "kimi", "api"],
+                      "enum": ["codex", "claude", "kimi", "api", "qoder"],
                     },
                   "installed":
                     {
@@ -9690,11 +9712,30 @@
                       "description": "Whether the connection is configured.",
                     },
                   "authMethod":
-                    { "type": "string", "enum": ["oauth"] },
+                    { "type": "string", "enum": ["oauth", "cli"] },
                   "authenticated": { "type": "boolean" },
                   "status": { "type": "string" },
+                  "path": { "type": "string" },
+                  "version": { "type": "string" },
+                  "message": { "type": "string" },
+                  "loginCommand": { "type": "string" },
                 },
               "required": ["id", "installed", "authenticated", "status"],
+            },
+          "QoderCLIStatus":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "configured": { "type": "boolean" },
+                  "installed": { "type": "boolean" },
+                  "path": { "type": "string" },
+                  "version": { "type": "string" },
+                  "source": { "type": "string" },
+                  "message": { "type": "string" },
+                  "loginCommand": { "type": "string" },
+                },
+              "required": ["configured", "installed", "loginCommand"],
             },
           "OCRStatus":
             {
@@ -10301,6 +10342,7 @@
                   "webSearch":
                     { "$ref": "#/components/schemas/WebSearchConfig" },
                   "primary": { "type": "string" },
+                  "qoderCliPath": { "type": "string" },
                   "models":
                     {
                       "type": "object",
@@ -11024,7 +11066,7 @@
               "properties":
                 {
                   "title": { "type": "string", "maxLength": 80 },
-                  "provider": { "enum": ["api", "codex", "claude", "kimi"] },
+                  "provider": { "enum": ["api", "codex", "claude", "kimi", "qoder"] },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "trustedDirectory": {

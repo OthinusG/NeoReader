@@ -82,6 +82,9 @@ func run(args []string, out io.Writer) error {
 		fmt.Fprintln(out, "neoread", neoreadVersion)
 		return nil
 	}
+	if args[0] == "pdf-mcp" {
+		return runPDFMCP(args[1:], os.Stdin, out)
+	}
 	cmd, ok := commands[args[0]]
 	if !ok {
 		return usageError("未知命令 %q，运行 neoread help 查看可用命令", args[0])

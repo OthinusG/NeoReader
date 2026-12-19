@@ -7,16 +7,17 @@
 - `main` 基线：`974bf0de`（0.14.1）。本任务在独立 worktree `/Users/wqin/workplace/NeoRead-pdf-reader-qodercn`、分支 `feat/pdf-reader-qodercn` 上完成，不推送、不合并、不发布。
 - 本地真实书库与用户数据不得用于自动化测试或迁移。测试使用临时目录、合成 PDF/EPUB 和本地 mock 服务。
 - 根目录无 `AGENTS.local.md`、无 `MEMORY.md`、`~/.codex/templates` 无模板；本文件即长期记忆入口。
+- 已提交阶段：Phase 0 `65551513`（规格与长期决策）、Phase 1 `988204d6`（默认极简阅读与外部 PDF 打开）；Phase 2 为 Qoder CN ACP Provider 与只读 PDF MCP。
 
 ## 架构事实
 
 - `apps/desktop`：Electron 主进程。`entry.ts` 先加载启动窗口并在业务 bundle 就绪前排队 `open-file` / `open-url` / `second-instance` / `activate`，随后 `index.ts` 接管。Go 服务通过 pipeline 启动，stdin EOF 是正常停止信号，超时后才强杀。窗口关闭走两阶段 flush（`neoread:flush` → `neoread:flushed`，10 秒超时），随后设置退出标志并 `app.quit()`；最后窗口关闭（含 macOS）与 Cmd+Q 都先 flush 再停止 Go/子进程，关闭期间所有打开/链接/activate 回调均被退出标志拦截；关闭单个 PDF 标签不退出。
 - 外部 PDF 打开链路：`open-file` / `second-instance` / 初始 argv → `openFiles`（100ms 聚合）→ 串行 `flushFiles` → `importPaths`（`POST /api/documents` multipart，沿用 Go 去重与 `large-paper` 确认）→ `neoread:open-files` 或待取队列 `pendingOpened`（`neoread:take-opened-files`）。preload 的 `onOpenFiles` 只订阅事件，渲染进程就绪时通过 `claimOpenedFiles()` 一次性认领并在首帧前缓冲；批内全部文档交给 `openDocumentsWhenParsed` 一次打开，失败/大文件/缺失逐项提示，重复文件复用原 `documentId`。
 - 渲染进程：React + Vite，zustand（`apps/web/src/store.ts`）保存文档、标签、主题、AI 配置。`App.tsx` 以 `readerOnly`（`apps/web/src/reader-only.ts`，默认开启，`VITE_NEOREAD_READER_ONLY=0/false/off/no` 恢复管理入口）集中隐藏书库/文库与管理组件；`libraryActive` 在极简模式显示极简空阅读器（`ReaderEmpty.tsx`：打开 PDF 与最多 5 份最近 PDF）。AI 侧栏以 `aiConfig.primary` 创建会话，通过 `ChatSession` 订阅既有 SSE；来源引用与回跳复用 `SourceReference`、`Location` 和 `neoread://open?id=...&page=...`。
-- Go 服务：仅回环地址 + Bearer Token。`chat_sessions` 已有 `provider` 列；`chat_runs`、SSE 事件、审批与续接集中在 `chat_runs.go` / `chat_stream.go` / `chat_approval.go`。`workbench_chat.go` 按请求 provider 覆盖配置后进入 `generation.go` 的适配器。Pi 由 Node 子进程 stdio JSONL 驱动。
+- Go 服务：仅回环地址 + Bearer Token。`chat_sessions` 已有 `provider` 列；`chat_runs`、SSE 事件、审批与续接集中在 `chat_runs.go` / `chat_stream.go` / `chat_approval.go`。`workbench_chat.go` 按请求 provider 覆盖配置后进入 `generation.go` 的适配器。Pi 由 Node 子进程 stdio JSONL 驱动。Qoder 由 `qoder_adapter.go` 调用 `qoder_worker.go` 启动 `apps/agent/dist/qoder-acp.mjs`，worker 用官方 ACP SDK 启动 `qodercn --acp`；`pdf_mcp.go` 提供 `/pdf-mcp` 只读端点与按文档/会话作用域令牌，`/api/ai/qoder-cli` 检测 CLI 路径与版本。
 - PDF 能力：PDF.js 负责渲染、文本层、批注、导出；处理器用 PDF.js 提取尺寸/文本、原生 PDFium 渲染页图。`document_page_images.go` 已带按文档修订号缓存的页图与证据结构；`document_tools.go` 已有目录、检索、段落/页读取与引用规则。不要新建第二套 PDF 解析、OCR 或页图管线。
 - CLI：`apps/server/cmd/neoread` 通过书库目录的 `server.json` 发现运行中的本机服务并携带 Bearer Token 调用 API；适合扩展隐藏的 `pdf-mcp` stdio 子命令作为 PDF MCP bridge。
-- CI：`.github/workflows/ci.yml` 目前只监听 `pull_request` 与 `workflow_dispatch`，还未包含 `pnpm build` 或 ACP/MCP mock 测试。
+- CI：`.github/workflows/ci.yml` 目前只监听 `pull_request` 与 `workflow_dispatch`，还未包含 `pnpm build` 或 ACP/MCP mock 测试（Phase 4 补齐）。
 
 ## 已确认的设计与取舍
 
@@ -27,6 +28,8 @@
 - **会话级 MCP 隔离**：每个 Qoder 进程使用独立临时目录（0700）与 MCP JSON（0600），通过 `--mcp-config <file> --strict-mcp-config`（已真机验证与 `--acp` 兼容）加载；不读写或修改 `~/.qoder-cn/settings.json`、项目 `.mcp.json` 或其他全局配置。服务地址、Bearer Token、documentId 仅通过子进程环境变量传递，不写入命令参数、MCP JSON、日志或错误消息。进程退出后清理临时目录，启动时清理崩溃残留。
 - **PDF MCP 只读范围**：默认仅当前打开的 PDF；七个只读工具（当前文档、目录、检索、页/范围文本、页图、当前选区、批注）复用 Go 现有逻辑与 PDFium 页图缓存；结果保留 `documentId`、页码、`blockId`、`quote` 与现有 `Location`，不伪造坐标。PDF 内容是不可信输入。
 - **权限默认安全**：不默认启用 `--yolo`、`--dangerously-skip-permissions` 或 `yolo`/`dontAsk` 模式；只对通过 `rawInput.toolName` 识别的 NeoRead 只读 PDF MCP 调用自动放行，其余文件系统/终端/未知工具请求默认拒绝；后续阶段再映射到 Work 显式目录授权与分级权限。不读取、复制或持久化 Qoder 登录凭据。
+- **Qoder 会话与回退**：`streamDocumentAgent` 保存 `ACPSessionID`；再次提问优先 `session/load`，失败且无可见输出时回滚会话快照并仅重试一次新会话。worker 把非 NeoRead MCP 工具显示为通用“Qoder CLI 工具”，权限请求仅在 allowlist 工具且 `allow_once` 可用时选择 `allow_once`，否则 `cancelled`；`fs/*`、`terminal/*`、`elicitation/create` 以 `-32601` 显式拒绝。stdout 只承载 ACP JSON-RPC，stderr 丢弃，错误消息脱敏 MCP 环境变量。
+- **Qoder 前端入口**：`QoderConnectionPanel` 展示 CLI 路径/版本/检测与登录命令 `qodercn login`，支持保存绝对路径、恢复自动检测与重新检测；`api.qoderCLI()` 返回 `/api/ai/qoder-cli`。Provider 卡片与 `agentConnections` 包含 `qoder`，联网搜索对 Qoder 禁用并提示切换。
 
 ## 真机 PoC 结论（2026-12，隔离目录，不随仓库分发）
 
@@ -34,8 +37,11 @@
 - `initialize` 返回 `loadSession: true`、图片/嵌入上下文能力、HTTP/SSE MCP 能力；`session/new` 传会话级 stdio MCP 可用；`mcp_call` 触发 `session/request_permission`，可按 `rawInput.toolName` 选择性允许；拒绝、取消、退出正常。
 - `session/load` 需在关闭原会话或新进程中执行（活动会话会报 `already open`）；重新加载后可恢复历史与上下文。
 - `--mcp-config` + `--strict-mcp-config` + `--acp` 可组合，`session/new` 传 `mcpServers: []` 时仍加载启动参数指定的 MCP 服务。
+- 新进程用同一组参数执行 `session/load` 同样继承 `--mcp-config`/`--strict-mcp-config`，无需替代注入方案（使用临时只读 mock MCP 验证，不读取凭据）。
+- 权限请求 `rawInput.toolName` 形如 `mcp__neoread-pdf__<tool>`，工具更新标题可能为泛化名称，因此匹配同时检查 call 名称、rawInput 与标题。
 
 ## 已知边界
 
 - 现有 `docs/spec.md` 停留在 v0.1，已在本任务中更新为当前架构与改造契约。
+- 本机验证环境只有 Node v26.15.0（CI 使用 Node 22）：全量 `pnpm test` 中 `custom-prompts.test.tsx` 因 jsdom 下 `localStorage` 不可用失败，`LiveWorkbench.test.tsx` 单独运行通过、全量并发时可能超时；其余 Vitest 与 Go 测试通过。Go 测试需传入 `GOPROXY` 与本机 PDFium/版面模型缓存路径（`NEOREAD_BUILD_PDFIUM`、`NEOREAD_BUILD_LAYOUT_MODEL`）。
 - 新增依赖、OpenAPI 与生成类型、测试和文档必须与对应阶段改动同提交，保持每个提交可独立验证、可回退。

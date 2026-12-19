@@ -8,7 +8,7 @@ import {
   Qwen,
   Zhipu,
 } from "@lobehub/icons";
-import { KeyRound } from "lucide-react";
+import { Bot, KeyRound } from "lucide-react";
 
 // The API agent is not one brand, so it uses a neutral key mark.
 function APIIcon({ size = 24 }: { size?: number }) {
@@ -31,7 +31,19 @@ function APIAvatar({ size = 20 }: { size?: number; iconClassName?: string }) {
   );
 }
 
+function QoderAvatar({ size = 20 }: { size?: number }) {
+  return (
+    <span
+      className="inline-flex items-center justify-center rounded-full bg-muted text-foreground"
+      style={{ width: size, height: size }}
+    >
+      <Bot size={Math.round(size * 0.55)} strokeWidth={2} />
+    </span>
+  );
+}
+
 const providers = {
+  qoder: { Icon: Bot, Avatar: QoderAvatar, label: "Qoder CN CLI" },
   codex: { Icon: OpenAI, Avatar: OpenAI.Avatar, label: "ChatGPT" },
   claude: { Icon: Claude, Avatar: Claude.Avatar, label: "Claude" },
   kimi: { Icon: Kimi, Avatar: Kimi.Avatar, label: "Kimi Code" },

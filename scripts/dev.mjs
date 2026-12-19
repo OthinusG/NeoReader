@@ -43,6 +43,12 @@ const server = spawn(
       NEOREAD_PROCESSOR: fileURLToPath(
         new URL("../apps/processor/dist/main.mjs", import.meta.url),
       ),
+      NEOREAD_CLI: fileURLToPath(
+        new URL(
+          `../apps/desktop/bin/neoread${process.platform === "win32" ? ".exe" : ""}`,
+          import.meta.url,
+        ),
+      ),
     },
     stdio: ["ignore", "pipe", "inherit"],
   },

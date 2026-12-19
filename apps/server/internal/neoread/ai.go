@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type Provider struct {
@@ -15,6 +16,10 @@ type Provider struct {
 	Installed     bool   `json:"installed"`
 	Authenticated bool   `json:"authenticated"`
 	Status        string `json:"status"`
+	Path          string `json:"path,omitempty"`
+	Version       string `json:"version,omitempty"`
+	Message       string `json:"message,omitempty"`
+	LoginCommand  string `json:"loginCommand,omitempty"`
 }
 
 func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +33,11 @@ func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, Provider{ID: name, AuthMethod: "oauth", Installed: connected, Authenticated: connected, Status: status})
 	}
-	respond(w, 200, append(out, apiProvider(config.API)))
+	out = append(out, apiProvider(config.API))
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	out = append(out, qoderProvider(config, s.qoderCLIInfo(ctx, config)))
+	respond(w, 200, out)
 }
 
 // The API agent has nothing to install; a saved endpoint counts as installed

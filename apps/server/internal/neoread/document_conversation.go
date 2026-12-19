@@ -13,6 +13,7 @@ import (
 // The UI transcript and per-turn protocol events remain in messages/agent_runs.
 type documentConversation struct {
 	PiEntries       json.RawMessage         `json:"piEntries,omitempty"`
+	ACPSessionID    string                  `json:"acpSessionId,omitempty"`
 	SeenSources     map[string]bool         `json:"seenSources,omitempty"`
 	ID              string                  `json:"id"`
 	ConnectionKey   string                  `json:"connectionKey"`
@@ -69,6 +70,7 @@ func readConversation(row *sql.Row, key string) (documentConversation, error) {
 	}
 	return c, nil
 }
+
 type conversationWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
@@ -275,6 +277,9 @@ func conversationHistory(messages []Message, applied map[string][]string) []tool
 	return out
 }
 func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
+	return a.conversationInputFor(in, initial, "read_passage")
+}
+func (a *documentAgent) conversationInputFor(in AIInput, initial bool, readTool string) string {
 	c := a.conversation
 	var b strings.Builder
 	if initial {
@@ -308,7 +313,7 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	}
 	b.WriteString(readingLocationPrompt(in.Chat.ReadingLocation))
 	if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
-		b.WriteString("需要读取该位置时可用的 read_passage 参数：" + string(selector) + "\n")
+		b.WriteString("需要读取该位置时可用的 " + readTool + " 参数：" + string(selector) + "\n")
 	}
 	question := in.Chat.Question
 	if question == "" {

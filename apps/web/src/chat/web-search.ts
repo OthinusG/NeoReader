@@ -2,7 +2,7 @@ import type { WebSearchConfig } from "@neoread/core";
 
 /** A request captures the saved permission; there is no per-composer toggle. */
 export function webSearchEnabled(provider: string, config?: WebSearchConfig) {
-  if (!config) return false;
+  if (provider === "qoder" || !config) return false;
   if (!provider || !config.url) return false;
   // Keenable answers without a key; the optional key only lifts rate limits.
   if (config.provider === "keenable") return true;

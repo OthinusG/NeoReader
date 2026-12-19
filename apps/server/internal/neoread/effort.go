@@ -27,6 +27,9 @@ func (s *Server) modelCatalog(ctx context.Context, provider string) ([]AgentMode
 	if provider == "api" {
 		return s.apiAgentModels(ctx, s.aiConfig())
 	}
+	if provider == "qoder" {
+		return qoderModels(), nil
+	}
 	c, ok := s.piAPIConnection(provider)
 	if !ok {
 		return nil, generationError(ErrorAuthentication, "请先连接模型服务")

@@ -65,6 +65,9 @@ func (s *Server) validateChatAdmission(ctx context.Context, config AIConfig, sea
 	if search != nil {
 		webSearch = *search
 	}
+	if provider == "qoder" && webSearch {
+		return false, generationError(ErrorCapability, "Qoder CN CLI 暂不支持联网搜索，请关闭联网搜索后重试")
+	}
 	s.diagnosticEvent(slog.LevelInfo, "web.search.permissions", "requestId", requestID(ctx), "provider", provider, "requested", webSearch, "enabled", webSearch && configured, "configured", configured)
 	if webSearch {
 		if err := validateWebSearchConfig(config); err != nil {

@@ -72,5 +72,5 @@ func webSearchEnabled(c AIConfig, provider string) bool {
 	if c.WebSearch == nil {
 		return false
 	}
-	return validAgent(provider) && validSearchConnection(searchAPIConnection(c))
+	return validAgent(provider) && provider != "qoder" && validSearchConnection(searchAPIConnection(c))
 }

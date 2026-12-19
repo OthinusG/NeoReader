@@ -48,6 +48,10 @@ func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, models)
 		return
 	}
+	if provider == "qoder" {
+		respond(w, 200, qoderModels())
+		return
+	}
 	models, err := s.modelCatalog(ctx, provider)
 	if err != nil {
 		fail(w, 502, "无法获取模型列表，请确认 Agent 已登录后重试")

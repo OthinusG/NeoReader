@@ -72,6 +72,7 @@ type AIConfig struct {
 	TextAPI           APIConnection         `json:"textAPI"`
 	ImageAPI          APIConnection         `json:"imageAPI"`
 	Capabilities      map[string]Capability `json:"capabilities"`
+	QoderCLIPath      string                `json:"qoderCliPath,omitempty"`
 }
 type savedConfig struct {
 	Config       AIConfig          `json:"config"`
@@ -110,7 +111,7 @@ type AIResult struct {
 
 func validAgent(p string) bool {
 	_, ok := piProviders[p]
-	return p == "api" || ok
+	return p == "api" || p == "qoder" || ok
 }
 func (s *Server) aiConfig() AIConfig {
 	s.configMu.Lock()
@@ -210,6 +211,10 @@ func configPrint(c AIConfig, p string) string {
 	} else if p == "api" {
 		// Checked per model, never as a whole.
 		return ""
+	} else if p == "qoder" {
+		// The CLI executable is the identity; changing its configured path
+		// invalidates previous probes.
+		value = []string{"qoder", c.QoderCLIPath}
 	} else {
 		// A built-in agent's result belongs to its login, not the selected
 		// model: switching models must not invalidate it.
@@ -232,6 +237,9 @@ func piConnected(c AIConfig, p string) bool {
 	return ok
 }
 func piReady(c AIConfig, p string, vision bool) bool {
+	if p == "qoder" {
+		return capable(c, p, vision)
+	}
 	return piConnected(c, p) || capable(c, p, vision)
 }
 func capable(c AIConfig, p string, vision bool) bool {
@@ -247,7 +255,7 @@ func publicConfig(c AIConfig) AIConfig {
 		if _, retired := retiredAPIProviders[provider]; retired || provider == retiredKimiCodeKey {
 			continue
 		}
-		if _, native := piProviders[provider]; native && capability.Fingerprint != configPrint(c, provider) {
+		if (provider == "qoder" || isPiProvider(provider)) && capability.Fingerprint != configPrint(c, provider) {
 			continue
 		}
 		capabilities[provider] = capability
@@ -329,8 +337,9 @@ func (s *Server) getAIConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AIConfig
-		API       *APIConnection `json:"api"`
-		WebSearch *struct {
+		QoderCLIPath *string        `json:"qoderCliPath"`
+		API          *APIConnection `json:"api"`
+		WebSearch    *struct {
 			WebSearchConfig
 			// Ignore the retired switch in requests from older clients.
 			CLIEnabled bool `json:"cliEnabled"`
@@ -340,6 +349,15 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := body.AIConfig
+	c.QoderCLIPath = ""
+	if body.QoderCLIPath != nil {
+		value, err := validateQoderCLIPath(*body.QoderCLIPath)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		c.QoderCLIPath = value
+	}
 	if body.WebSearch != nil {
 		c.WebSearch = &body.WebSearch.WebSearchConfig
 	}
@@ -373,6 +391,9 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	old := s.readAIConfig()
+	if body.QoderCLIPath == nil {
+		c.QoderCLIPath = old.QoderCLIPath
+	}
 	c.piConnections = old.piConnections
 	if c.WebSearch == nil {
 		c.WebSearch = old.WebSearch
@@ -490,6 +511,10 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if mode == "tools" {
+		if p == "qoder" {
+			fail(w, 400, "Qoder CN CLI 通过会话 MCP 使用只读文档工具，无需单独检测")
+			return
+		}
 		s.testDocumentToolConnection(w, r, p)
 		return
 	}
@@ -613,6 +638,9 @@ func (s *Server) probeConnection(parent context.Context, c AIConfig, p string, i
 		}
 		choice := apiModelChoice{model, effort}
 		adapter = apiAgentAdapter{c.API, choice, choice, taskChat, s.apiCatalog(c.API)}
+	}
+	if p == "qoder" {
+		adapter = qoderProviderAdapter{s, c, taskChat}
 	}
 	if p == "text-api" {
 		adapter = apiAdapter{c.TextAPI}

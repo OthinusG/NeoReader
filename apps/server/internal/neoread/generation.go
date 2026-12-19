@@ -111,6 +111,7 @@ func (s *Server) taskGenerationService(config AIConfig, task modelTask) *Generat
 	}
 	g.recheck = s.recheckAfterFailure
 	g.connections["api"] = generationConnection{s.apiAgentAdapter(config, task), apiCapable(config, task, false), apiCapable(config, task, true), true}
+	g.connections["qoder"] = generationConnection{qoderProviderAdapter{s, config, task}, capable(config, "qoder", false), capable(config, "qoder", true), true}
 	g.connections["text-api"] = generationConnection{piFallbackAdapter{s, config.TextAPI, task}, capable(config, "text-api", false), false, true}
 	g.connections["image-api"] = generationConnection{piFallbackAdapter{s, config.ImageAPI, task}, capable(config, "image-api", false), capable(config, "image-api", true), true}
 	return g
@@ -295,6 +296,12 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 		return AIResult{}, err
 	}
 	if adapter, ok := primary.Adapter.(piProviderAdapter); ok && adapter.config.piConnections[g.primary].pi != nil {
+		return AIResult{}, err
+	}
+	// Qoder owns its own authentication, session and permission decisions.
+	// A failed Qoder run must never silently switch providers or re-run tools
+	// through a fallback API.
+	if g.primary == "qoder" {
 		return AIResult{}, err
 	}
 	// Work tools can have side effects before the first visible answer.

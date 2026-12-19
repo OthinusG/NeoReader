@@ -70,6 +70,7 @@ import type {
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
+export type QoderCLIStatus = components["schemas"]["QoderCLIStatus"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export function configureAPI(token: string) {
@@ -1187,6 +1188,7 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
     ),
   providers: () => request<Provider[]>("/api/providers"),
+  qoderCLI: () => request<QoderCLIStatus>("/api/ai/qoder-cli"),
   disconnectPiProvider: (provider: string) =>
     request<void>(`/api/ai/auth/${encodeURIComponent(provider)}`, {
       method: "DELETE",

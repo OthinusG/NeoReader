@@ -1,6 +1,7 @@
 import { t, locale } from "./i18n";
 import { readerOnly } from "./reader-only";
 import { PiConnectionPanel } from "./PiConnectionPanel";
+import { QoderConnectionPanel } from "./QoderConnectionPanel";
 import { loadModelCatalog } from "./model-catalog";
 import { useLocalQuota, type LocalQuota } from "./useLocalQuota";
 import { Switch } from "@neoread/ui/components/switch";
@@ -77,7 +78,7 @@ import { openExternalLink } from "./reading-links";
 import { AgentDeck, type DeckItem } from "./AgentDeck";
 import { recentAgentCalls } from "./agentUsage";
 // Checks run automatically for this many API models; the rest on demand.
-const agentConnections = ["codex", "claude", "kimi", "api"];
+const agentConnections = ["codex", "claude", "kimi", "api", "qoder"];
 const autoAPIChecks = 12;
 const resetHint = (value?: string) =>
   value
@@ -180,6 +181,7 @@ export function Settings({
   const [apiModels, setAPIModels] = useState<AgentModel[]>([]);
   const [apiModelsError, setAPIModelsError] = useState("");
   const [apiDetails, setAPIDetails] = useState(false);
+  const [qoderDetails, setQoderDetails] = useState(false);
   const [piDetails, setPiDetails] = useState<string | null>(null);
   const [journalRank, setJournalRank] = useState<JournalRankConfig | null>(
     null,
@@ -226,6 +228,7 @@ export function Settings({
   useEffect(() => {
     if (!open) {
       setAPIDetails(false);
+      setQoderDetails(false);
       setDeckOpen(false);
     }
   }, [open]);
@@ -591,13 +594,35 @@ export function Settings({
   // Why an agent card cannot be selected. Built-in agents only need a
   // connection; their check result is informational.
   const agentBlocker = (name: string) => {
-    const installed = providers.find((p) => p.id === name)?.installed;
+    const provider = providers.find((p) => p.id === name);
+    const installed = provider?.installed;
     if (name === "api") {
       if (!installed) return t("需要先配置 API Key");
       if (apiReady("text")) return "";
       if (apiPending()) return t("正在检测，请稍候");
       if (apiModelsError) return t("无法获取模型列表，请检查 API 配置");
       return t("没有通过文本推理检测的模型");
+    }
+    if (name === "qoder") {
+      if (loading || (testing.has(name) && !config?.capabilities[name]))
+        return t("正在检测，请稍候");
+      if (!provider) return probed ? t("请先安装 Qoder CN CLI") : t("正在检测，请稍候");
+      if (!installed)
+        return provider.message || t("请先安装 Qoder CN CLI 或填写可执行文件路径");
+      const capability = config?.capabilities[name];
+      if (testing.has(name) || !capability)
+        return (
+          errors[`${name}:text`] ||
+          errors[`${name}:vision`] ||
+          t("正在检测，请稍候")
+        );
+      if (!providerReady(name, "text"))
+        return (
+          capability.error ||
+          errors[`${name}:text`] ||
+          t("Qoder CN CLI 检测未通过，请检查登录状态")
+        );
+      return "";
     }
     if (loading) return t("正在检测，请稍候");
     if (!installed) return t("请先连接");
@@ -613,6 +638,19 @@ export function Settings({
         : apiPending()
           ? "pending"
           : "failed";
+    }
+    if (name === "qoder") {
+      const provider = providers.find((p) => p.id === "qoder");
+      if (
+        loading ||
+        (testing.has("qoder") && !config?.capabilities.qoder)
+      )
+        return "pending";
+      if (!provider) return probed ? "missing" : "pending";
+      if (!provider.installed) return "missing";
+      if (!config?.capabilities.qoder && !errors["qoder:text"] && !errors["qoder:vision"] && !probed)
+        return "pending";
+      return !agentBlocker("qoder") ? "ready" : "failed";
     }
     if (loading || (testing.has(name) && !config?.capabilities[name]))
       return "pending";
@@ -703,18 +741,32 @@ export function Settings({
   const openPiConfig = (name: string) => {
     setDeckOpen(true);
     setAPIDetails(false);
+    setQoderDetails(false);
     setPiDetails(name);
   };
   const openAPIConfig = () => {
     setDeckOpen(true);
+    setQoderDetails(false);
     setAPIDetails(true);
   };
+  const openQoderConfig = () => {
+    setDeckOpen(true);
+    setAPIDetails(false);
+    setPiDetails(null);
+    setQoderDetails(true);
+  };
+  const openAgentConfig = (id: string) =>
+    id === "api"
+      ? openAPIConfig()
+      : id === "qoder"
+        ? openQoderConfig()
+        : openPiConfig(id);
   // Handles a card click in the open deck; true moves the card to the middle.
   const pickCard = (id: string) => {
     if (!config || aiModelSaving) return false;
     const status = agentStatus(id);
-    if (id === "api" && status === "missing") {
-      openAPIConfig();
+    if ((id === "api" || id === "qoder") && status === "missing") {
+      openAgentConfig(id);
       return false;
     }
     if (status === "pending") {
@@ -722,7 +774,7 @@ export function Settings({
       return false;
     }
     if (id !== "api" && status !== "ready") {
-      openPiConfig(id);
+      openAgentConfig(id);
       return false;
     }
     void selectAgent(id);
@@ -733,7 +785,7 @@ export function Settings({
     if (status === "ready") return true;
     if (status === "pending") toast.info(t("正在检查连接，请稍候"));
     else if (id === "api") toast.warning(t("请先配置 API Key"));
-    else openPiConfig(id);
+    else openAgentConfig(id);
     return false;
   };
   const deckItems: DeckItem[] = [
@@ -748,7 +800,10 @@ export function Settings({
           !loading && !ready
             ? name === "api"
               ? t("未配置")
-              : t("未连接")
+              : name === "qoder"
+                ? (providers.find((p) => p.id === "qoder")?.status ??
+                  t("未安装"))
+                : t("未连接")
             : undefined,
         icon: <ProviderIcon provider={name} size={40} />,
         status: agentStatus(name),
@@ -779,9 +834,7 @@ export function Settings({
                 ? t("配置 API Key")
                 : t("配置{{name}}", { name: providerLabel(name) })
             }
-            onClick={() =>
-              name === "api" ? openAPIConfig() : openPiConfig(name)
-            }
+            onClick={() => openAgentConfig(name)}
           >
             <Pencil />
           </Button>
@@ -1091,7 +1144,23 @@ export function Settings({
                   open={deckOpen}
                   onOpenChange={setDeckOpen}
                   panel={
-                    piDetails ? (
+                    qoderDetails ? (
+                      <QoderConnectionPanel
+                        provider={providers.find((p) => p.id === "qoder")}
+                        configuredPath={config?.qoderCliPath ?? ""}
+                        onBack={() => setQoderDetails(false)}
+                        onSavePath={(value) =>
+                          saveConfig(
+                            (latest) => ({ ...latest, qoderCliPath: value }),
+                            false,
+                          )
+                        }
+                        onRefresh={() => {
+                          checked.current.clear();
+                          return refresh(true);
+                        }}
+                      />
+                    ) : piDetails ? (
                       <PiConnectionPanel
                         key={piDetails}
                         provider={piDetails}
@@ -1297,6 +1366,7 @@ export function Settings({
                   }
                   onPanelClose={() => {
                     setAPIDetails(false);
+                    setQoderDetails(false);
                     setPiDetails(null);
                   }}
                   onFallback={rememberCard}

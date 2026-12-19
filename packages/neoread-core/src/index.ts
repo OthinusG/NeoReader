@@ -783,11 +783,24 @@ export function locationLabel(location?: DocumentLocation): string {
     : `章节进度 ${Math.round((location.progression ?? 0) * 100)}%`;
 }
 export interface Provider {
-  authMethod?: "oauth";
-  id: "codex" | "claude" | "kimi" | "api";
+  authMethod?: "oauth" | "cli";
+  id: "codex" | "claude" | "kimi" | "api" | "qoder";
   installed: boolean;
   authenticated: boolean;
   status: string;
+  path?: string;
+  version?: string;
+  message?: string;
+  loginCommand?: string;
+}
+export interface QoderCLIStatus {
+  configured: boolean;
+  installed: boolean;
+  path?: string;
+  version?: string;
+  source?: string;
+  message?: string;
+  loginCommand: string;
 }
 export interface SourceReference {
   /** Rendered page evidence, separate from extracted text. */
@@ -1063,6 +1076,8 @@ export interface AIConfig {
   /** Persistent search permissions and a search connection independent of the model. */
   webSearch?: WebSearchConfig;
   primary: string;
+  /** Absolute Qoder CN CLI path; empty uses automatic detection. */
+  qoderCliPath?: string;
   models: Record<string, string>;
   efforts?: Record<string, Record<string, ReasoningEffort>>;
   translationModels?: Record<string, string>;

@@ -2739,7 +2739,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "api" | "qoder";
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -3625,7 +3625,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    provider: "codex" | "claude" | "kimi" | "api";
+                    provider: "codex" | "claude" | "kimi" | "api" | "qoder";
                     /** @description Reload an expired catalog from the Settings picker. Fresh snapshots are reused. */
                     refresh?: boolean;
                     /** @description Read the existing snapshot, including expired data, without starting discovery. */
@@ -3659,6 +3659,42 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/qoder-cli": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detect the Qoder CN CLI executable without reading its credentials or running status */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QoderCLIStatus"];
+                    };
                 };
             };
         };
@@ -5624,7 +5660,7 @@ export interface paths {
                     "application/json": {
                         title?: string;
                         /** @enum {unknown} */
-                        provider: "api" | "codex" | "claude" | "kimi";
+                        provider: "api" | "codex" | "claude" | "kimi" | "qoder";
                     };
                 };
             };
@@ -5828,7 +5864,7 @@ export interface paths {
                     "multipart/form-data": components["schemas"]["ChatFileUpload"];
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "api" | "qoder";
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -8186,13 +8222,26 @@ export interface components {
         };
         Provider: {
             /** @enum {string} */
-            id: "codex" | "claude" | "kimi" | "api";
+            id: "codex" | "claude" | "kimi" | "api" | "qoder";
             /** @description Whether the connection is configured. */
             installed: boolean;
             /** @enum {string} */
-            authMethod?: "oauth";
+            authMethod?: "oauth" | "cli";
             authenticated: boolean;
             status: string;
+            path?: string;
+            version?: string;
+            message?: string;
+            loginCommand?: string;
+        };
+        QoderCLIStatus: {
+            configured: boolean;
+            installed: boolean;
+            path?: string;
+            version?: string;
+            source?: string;
+            message?: string;
+            loginCommand: string;
         };
         OCRStatus: {
             systemAvailable: boolean;
@@ -8472,6 +8521,7 @@ export interface components {
         AIConfig: {
             webSearch?: components["schemas"]["WebSearchConfig"];
             primary: string;
+            qoderCliPath?: string;
             models: {
                 [key: string]: string;
             };
@@ -8762,7 +8812,7 @@ export interface components {
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
-            provider?: "api" | "codex" | "claude" | "kimi";
+            provider?: "api" | "codex" | "claude" | "kimi" | "qoder";
             /** @enum {unknown} */
             mode?: "chat" | "work";
             workPermission?: components["schemas"]["WorkPermission"];

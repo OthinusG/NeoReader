@@ -388,6 +388,59 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		if returned < len(a.corpus.Passages) {
 			result["nextBlockId"] = a.corpus.Passages[returned].ID
 		}
+	case "get_current_document":
+		var q struct{}
+		if strictToolArguments(args, &q) != nil {
+			return invalid()
+		}
+		details, err := a.currentDocumentDetails()
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range details {
+			result[k] = v
+		}
+	case "get_current_selection":
+		var q struct{}
+		if strictToolArguments(args, &q) != nil {
+			return invalid()
+		}
+		details, err := a.currentSelectionDetails()
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range details {
+			result[k] = v
+		}
+	case "get_annotations":
+		var q struct {
+			Kind  string `json:"kind"`
+			Limit *int   `json:"limit"`
+		}
+		if strictToolArguments(args, &q) != nil {
+			return invalid()
+		}
+		switch q.Kind {
+		case "", "highlight", "underline", "note", "question", "bookmark":
+		default:
+			return invalid()
+		}
+		limit := 50
+		if q.Limit != nil {
+			if *q.Limit < 1 || *q.Limit > 100 {
+				return invalid()
+			}
+			limit = *q.Limit
+		}
+		annotations, total, err := a.documentAnnotationItems(ctx, q.Kind, limit)
+		if err != nil {
+			return nil, err
+		}
+		result["documentId"] = a.corpus.DocumentID
+		result["total"] = total
+		result["returned"] = len(annotations)
+		result["hasMore"] = total > len(annotations)
+		items = annotations
 	default:
 		raw := json.RawMessage(`{"error":"unknown_tool"}`)
 		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
@@ -400,7 +453,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		return nil, err
 	}
 	a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
-	if len(read) > 0 {
+	if len(read) > 0 && a.run != nil {
 		a.run.publishReadSources(a.ID, read)
 	}
 	return raw, nil

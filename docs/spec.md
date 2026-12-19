@@ -7,7 +7,7 @@ NeoRead 是本地优先的 PDF / EPUB 阅读器。Electron 负责窗口、文件
 - `apps/desktop`：Electron 主进程与 preload。`entry.ts` 在业务 bundle 就绪前排队 `open-file` / `open-url` / `second-instance` / `activate`；`index.ts` 管理主窗口、单实例、两阶段关闭 flush、Go 服务与文件打开导入。打包配置注册 `com.adobe.pdf` 与 `org.idpf.epub-container`（`LSHandlerRank: Alternate`），不强制抢占默认阅读器。
 - `apps/web`：React + Vite，zustand 保存文档、标签、主题与 AI 配置。PDF 使用 PDF.js（文本层、批注、导出），EPUB 使用净化后的 epub-web；位置、选区、批注与引用回跳统一使用 `@neoread/core` 的 `DocumentLocation` 与 `neoread://open` 链接。
 - `apps/server`：Go 回环服务与 `neoread` CLI（通过书库 `server.json` 发现服务）。SQLite 保存文档、会话、运行、批注与设置；Pi worker 与处理器通过私有 stdio 调用，环境与依赖由 `NEOREAD_NODE` / `NEOREAD_AGENT` / `NEOREAD_PROCESSOR` 提供。
-- `apps/agent`：打包后的 Pi Agent 运行时（`dist/main.mjs`），模型事件经现有聊天 SSE 增量输出，模型完成后才保存回答。
+- `apps/agent`：打包后的 Pi Agent 运行时（`dist/main.mjs`）与 Qoder ACP worker（`dist/qoder-acp.mjs`）。Pi 模型事件经现有聊天 SSE 增量输出，模型完成后才保存回答；Qoder 会话由独立 Node worker 经官方 `@agentclientprotocol/sdk` 驱动 `qodercn --acp`，标准化为相同的 Provider 事件。
 - `apps/processor`：PDF.js 尺寸/文本提取与原生 PDFium 页图渲染；`document_page_images.go` 按文档修订缓存页图并复用为证据。
 - `packages/neoread-core`：文档、位置、批注、来源引用与 `neoread://` 解析。`packages/api-client`：OpenAPI 生成类型。`packages/ui`：shadcn Base Nova 组件。
 
@@ -23,6 +23,7 @@ NeoRead 是本地优先的 PDF / EPUB 阅读器。Electron 负责窗口、文件
 - 现有 Provider（ChatGPT / Claude / Kimi Code / API）与 Pi 运行时、SSE 事件、会话、审批、Work 模式保持兼容；旧会话默认仍归 Pi。
 - 新增 Qoder CN CLI Provider：以官方 `@agentclientprotocol/sdk` 稳定 ACP v1 驱动 `qodercn --acp`，复用 CLI 登录态，不读取或持久化其凭据，不修改其全局配置。首次版本默认禁用 YOLO/Bypass 权限模式。
 - 每个 Qoder 进程使用独立临时目录（0700）与会话 MCP 配置（0600），`--strict-mcp-config` 仅加载 NeoRead PDF MCP；Token、服务地址与当前文档 ID 仅经子进程环境传入，日志不含凭据与正文。
+- 会话优先按 `ACPSessionID` 调用 `session/load` 并继续使用会话级 MCP 配置；加载失败或 CLI 不支持恢复且尚未产生可见输出时，仅回退一次为新 ACP 会话，保留 NeoRead 侧消息与来源状态。
 - PDF MCP 为只读 stdio bridge，默认仅访问当前文档，提供七个工具：当前文档信息、目录、全文检索、页/范围文本、页图、当前选区、批注。结果携带现有 `Location`/`blockId`/`quote` 并以 `neoread://` 支持回跳；页图复用既有 PDFium 渲染缓存。
 - 权限：默认拒绝文件系统、终端与未知工具；仅 NeoRead 只读 PDF MCP 调用可放行；后续映射到 Work 显式目录授权与分级权限，默认目录为空受限目录，不默认使用用户主目录。用户明确选择的工作区可复用现有 Work 授权、审批与审计。
 

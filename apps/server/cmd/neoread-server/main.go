@@ -131,6 +131,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer store.DB.Close()
+	neoread.CleanupQoderWorkDirs(store.Root)
 	token := os.Getenv("NEOREAD_TOKEN")
 	if token == "" {
 		b := make([]byte, 32)
@@ -145,6 +146,7 @@ func main() {
 	}
 	recorder.Secrets = append(recorder.Secrets, token)
 	server := neoread.NewServer(store, token, *web)
+	server.SetBaseURL("http://" + listener.Addr().String())
 	server.SetDiagnostics(recorder)
 	defer server.Close()
 	if err := server.PrepareStartupSettings(); err != nil {

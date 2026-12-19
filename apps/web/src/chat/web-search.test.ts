@@ -25,4 +25,6 @@ it("uses saved search permissions independently of the chat model connection", (
     );
     expect(webSearchEnabled(provider)).toBe(false);
   }
+  expect(webSearchEnabled("qoder", config)).toBe(false);
+  expect(webSearchEnabled("qoder", keenable)).toBe(false);
 });
