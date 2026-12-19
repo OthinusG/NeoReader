@@ -32,3 +32,8 @@ NeoRead 是本地优先的 PDF / EPUB 阅读器。Electron 负责窗口、文件
 - 不迁移或清空既有 SQLite 与用户书库；不删除旧表、旧会话、书库/文库数据或原始文件。仅允许小的、向后兼容的增量字段，并保证旧记录可读。
 - 不记录 PDF 全文、Bearer Token、Qoder 凭据或敏感完整路径；退出前先 flush 状态再停止后台服务。
 - 验证命令：`pnpm typecheck`、`pnpm test`、`pnpm build`。自动化测试使用临时目录、合成文档、本地 mock 模型/ACP 服务，不读取真实凭据或用户数据。禁止浏览器自动化做视觉验收；提供可访问预览与人工验收步骤。
+
+## Phase 3–4 acceptance
+
+- Keep Qoder in its private temporary directory. Only an active session's exact, current rawInput.toolName may select allow_once. Never infer authority from cached metadata or display titles.
+- Test spoofed titles, wrong sessions, denied requests and cancellation using mock ACP. Check the existing Go PDF MCP scope tests and run typecheck, tests and a full build in CI without a CLI login.

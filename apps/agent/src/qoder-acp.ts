@@ -371,15 +371,7 @@ async function main(): Promise<void> {
       return;
     }
     const stored = mergeTool(call.toolCallId, storedToolFromCall(call));
-    const candidates = [
-      call.name,
-      stored.rawToolName,
-      call.title,
-      stored.title,
-    ];
-    const allowed = candidates
-      .map((candidate) => matchesReadOnlyTool(candidate))
-      .find((candidate) => candidate !== null);
+    const allowed = matchesReadOnlyTool(stored.rawToolName);
     const status =
       typeof call.status === "string" && TOOL_STATUSES.has(call.status)
         ? call.status
@@ -423,10 +415,16 @@ async function main(): Promise<void> {
     params: RequestPermissionRequest,
   ): { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } } => {
     const call = params.toolCall;
-    const stored = mergeTool(call.toolCallId, storedToolFromCall(call));
-    const candidates = [call.name, stored.rawToolName, call.title, stored.title];
+    const toolName = record(call.rawInput)?.toolName;
+    if (collecting && params.sessionId === sessionId) {
+      mergeTool(call.toolCallId, storedToolFromCall(call));
+    }
     if (
-      !candidates.some((candidate) => matchesReadOnlyTool(candidate))
+      !collecting ||
+      params.sessionId !== sessionId ||
+      !Object.keys(READ_ONLY_TOOLS).some(
+        (tool) => toolName === `mcp__neoread-pdf__${tool}`,
+      )
     ) {
       return { outcome: { outcome: "cancelled" } };
     }
@@ -441,6 +439,7 @@ async function main(): Promise<void> {
 
   app
     .onNotification(methods.client.session.update, ({ params }) => {
+      if (params.sessionId !== sessionId) return;
       const update: SessionNotification["update"] = params.update;
       if (update.sessionUpdate === "tool_call") toolUpdate(update);
       else if (update.sessionUpdate === "tool_call_update") toolUpdate(update);

@@ -92,7 +92,7 @@ const handlePrompt = (message) => {
       sessionId,
       toolCall: {
         toolCallId: "tc-2",
-        title: "Allow tool bash?",
+        title: "mcp__neoread-pdf__search_document",
         kind: "execute",
         status: "pending",
         rawInput: { toolName: "mcp__neoread-pdf__delete_document" },
@@ -101,6 +101,15 @@ const handlePrompt = (message) => {
         { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
         { optionId: "reject_once", name: "Reject", kind: "reject_once" },
       ],
+    });
+    sendClientRequest("foreign", "session/request_permission", {
+      sessionId: "other",
+      toolCall: {
+        toolCallId: "other",
+        title: "Search",
+        rawInput: { toolName: "mcp__neoread-pdf__search_document" },
+      },
+      options: [{ optionId: "once", name: "Allow", kind: "allow_once" }],
     });
     sendClientRequest("perm-3", "session/request_permission", {
       sessionId,
@@ -171,6 +180,7 @@ rl.on("line", (line) => {
     return;
   }
   if (message.method === "session/load") {
+    sessionId = message.params.sessionId;
     trace({ event: "request", id: message.id, method: message.method, params: message.params });
     if (mode === "load-error") {
       send({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "session not found" } });
@@ -583,6 +593,9 @@ describe("qoder-acp worker", () => {
       outcome: { outcome: "selected", optionId: "allow_once" },
     });
     expect(responses.get("perm-2")?.result).toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+    expect(responses.get("foreign")?.result).toEqual({
       outcome: { outcome: "cancelled" },
     });
     expect(responses.get("perm-3")?.result).toEqual({
