@@ -48,6 +48,12 @@ let recoveryStart: ReturnType<typeof vi.fn>;
 let loadURL = vi.fn<(url: string) => void>();
 let showMessageBox: ReturnType<typeof vi.fn>;
 let showOpenDialog: ReturnType<typeof vi.fn>;
+let showErrorBox: ReturnType<typeof vi.fn>;
+let readFileMock: ReturnType<typeof vi.fn>;
+let rememberDirectory: ReturnType<typeof vi.fn>;
+let lastDirectory: ReturnType<typeof vi.fn>;
+let settingsResolver: ((response: Response) => void) | undefined;
+const documentPosts: string[] = [];
 const event = () => ({
   sender: window.webContents,
   senderFrame: window.webContents.mainFrame,
@@ -57,6 +63,8 @@ const move = () => handlers.get("neoread:move-library")!(event());
 beforeEach(async ({ task }) => {
   vi.resetModules();
   feedbackDestroyed = false;
+  settingsResolver = undefined;
+  documentPosts.length = 0;
   exitAnimation = vi.fn(async () => {});
   prepareExit = vi.fn(() =>
     task.name.includes("while preparing startup exit")
@@ -141,11 +149,12 @@ beforeEach(async ({ task }) => {
     .fn()
     .mockResolvedValue({ canceled: false, filePaths: ["/destination"] });
   showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+  showErrorBox = vi.fn();
   vi.doMock("electron", () => ({
     app,
     autoUpdater: new EventEmitter(),
     ipcMain: ipc,
-    dialog: { showOpenDialog, showMessageBox, showErrorBox: vi.fn() },
+    dialog: { showOpenDialog, showMessageBox, showErrorBox },
     session: {
       defaultSession: {
         setProxy: async () => {},
@@ -220,8 +229,9 @@ beforeEach(async ({ task }) => {
     uninstallCitePlugin: vi.fn(),
   }));
   vi.doMock("node:child_process", () => ({ spawn: serverSpawn }));
+  readFileMock = vi.fn();
   vi.doMock("node:fs/promises", () => ({
-    readFile: vi.fn(),
+    readFile: readFileMock,
     realpath: vi.fn(async (path: string) => path),
     lstat: async () => {
       throw Object.assign(new Error("absent"), { code: "ENOENT" });
@@ -292,6 +302,12 @@ beforeEach(async ({ task }) => {
       setSettings() {},
     }),
   }));
+  rememberDirectory = vi.fn(async () => {});
+  lastDirectory = vi.fn(async () => "/last");
+  vi.doMock("./import-directory", () => ({
+    lastImportDirectory: lastDirectory,
+    rememberImportDirectory: rememberDirectory,
+  }));
   vi.doMock("./clipboard", () => ({ writeClipboardText: vi.fn() }));
   vi.doMock("./endnote-discovery", () => ({ discoverEndNote: vi.fn() }));
   vi.doMock("./command-line", () => ({
@@ -302,6 +318,18 @@ beforeEach(async ({ task }) => {
     "fetch",
     vi.fn().mockImplementation(async () => Response.json({})),
   );
+  if (task.name.includes("pre-window PDF flush")) {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const request = String(input);
+      if (request.includes("/api/settings"))
+        return await new Promise<Response>((resolve) => {
+          settingsResolver = resolve;
+        });
+      if (request.endsWith("/api/documents"))
+        return Response.json({ id: `doc-${documentPosts.push(request)}` });
+      return Response.json({});
+    });
+  }
   vi.stubGlobal(
     "process",
     Object.assign(
@@ -320,6 +348,7 @@ beforeEach(async ({ task }) => {
     ),
   );
   await import("./index");
+  if (task.name.includes("pre-window PDF flush")) return;
   if (task.name.includes("while preparing startup exit")) {
     await vi.waitFor(() => expect(prepareExit).toHaveBeenCalledOnce());
     return;
@@ -712,43 +741,46 @@ it("exits after saving the main window even with an auxiliary window open", asyn
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
 });
 
-it("macOS: destroys the main window, keeps services and recreates once on activation", async () => {
+it("macOS: closing the last window flushes, exits and ignores activation or second-instance", async () => {
   const original = window;
+  const quit = vi.spyOn(app, "quit");
   window.close();
-  ipc.emit("neoread:flushed", event(), null);
+  expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
+  expect(window.hide).toHaveBeenCalledOnce();
   expect(stop).not.toHaveBeenCalled();
-  expect(citationStop).not.toHaveBeenCalled();
+  expect(quit).not.toHaveBeenCalled();
+  ipc.emit("neoread:flushed", event(), null);
+  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
+  expect(quit).toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect((window as unknown as { destroyed: boolean }).destroyed).toBe(true),
+  );
   app.emit("activate");
-  app.emit("activate");
-  await vi.waitFor(() => expect(window).not.toBe(original));
-  expect(loadURL).toHaveBeenCalledTimes(2);
-  // IPC is registered once; the new renderer still saves before explicit quit.
+  app.emit("second-instance", {}, []);
+  await Promise.resolve();
+  expect(window).toBe(original);
+  expect(loadURL).toHaveBeenCalledTimes(1);
+});
+
+it("macOS: explicit quit flushes and can cancel on save failure", async () => {
+  const main = window as typeof window & { show: ReturnType<typeof vi.fn> };
   app.quit();
   expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
-  expect(stop).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
-  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
-});
-
-it("macOS: reopens through second-instance and can cancel an explicit quit on save failure", async () => {
-  const original = window;
-  window.close();
-  ipc.emit("neoread:flushed", event(), null);
-  app.emit("second-instance", {}, []);
-  await vi.waitFor(() => expect(window).not.toBe(original));
-  app.quit();
+  expect(window.hide).toHaveBeenCalledOnce();
   ipc.emit("neoread:flushed", event(), "save failed");
   await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
+  expect(showMessageBox).toHaveBeenCalledWith(
+    window,
+    expect.objectContaining({ message: "阅读数据尚未保存" }),
+  );
+  expect(main.show).toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
-  window.close();
-  ipc.emit("neoread:flushed", event(), null);
-  expect(stop).not.toHaveBeenCalled();
+  expect(citationStop).not.toHaveBeenCalled();
 });
 
-it("macOS: explicit quit without a main window waits for the server to finish", async () => {
+it("macOS: closing the last window waits for server shutdown", async () => {
   window.close();
-  ipc.emit("neoread:flushed", event(), null);
   let stopped!: () => void;
   // The workspace target's TypeScript lib is ES2022.
   const closed = new Promise<void>((resolve) => {
@@ -756,7 +788,7 @@ it("macOS: explicit quit without a main window waits for the server to finish", 
   });
   stop.mockReturnValueOnce(closed);
   const quit = vi.spyOn(app, "quit");
-  app.quit();
+  ipc.emit("neoread:flushed", event(), null);
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
   expect(citationStop).not.toHaveBeenCalled();
   expect(quit).toHaveBeenCalledOnce();
@@ -766,41 +798,35 @@ it("macOS: explicit quit without a main window waits for the server to finish", 
   expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
 });
 
-it.each([false, true])(
-  "macOS: server failure prompts then quits (main window closed: %s)",
-  async (closeMain) => {
-    if (closeMain) {
-      window.close();
-      ipc.emit("neoread:flushed", event(), null);
-    }
-    const original = window;
-    let dismiss!: () => void;
-    diagnostics.failure.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          dismiss = resolve;
-        }),
-    );
-    const quit = vi.spyOn(app, "quit");
-    const child = serverSpawn.mock.results[0].value;
-    child.emit("exit", 1);
-    expect(diagnostics.failure).toHaveBeenCalledWith(
-      "NeoRead 本地服务已停止",
-      expect.any(String),
-    );
-    expect(citationStop).toHaveBeenCalledOnce();
-    expect(quit).not.toHaveBeenCalled();
-    app.emit("activate");
-    app.emit("second-instance", {}, []);
-    await Promise.resolve();
-    expect(window).toBe(original);
-    expect(loadURL).toHaveBeenCalledOnce();
-    dismiss();
-    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
-    expect(stop).not.toHaveBeenCalled();
-    expect(citationStop).toHaveBeenCalledOnce();
-  },
-);
+it("macOS: server failure prompts then quits without reopening", async () => {
+  const original = window;
+  let dismiss!: () => void;
+  diagnostics.failure.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        dismiss = resolve;
+      }),
+  );
+  const quit = vi.spyOn(app, "quit");
+  const child = serverSpawn.mock.results[0].value;
+  child.emit("exit", 1);
+  expect(diagnostics.failure).toHaveBeenCalledWith(
+    "NeoRead 本地服务已停止",
+    expect.any(String),
+  );
+  expect(citationStop).toHaveBeenCalledOnce();
+  expect(quit).not.toHaveBeenCalled();
+  app.emit("activate");
+  app.emit("second-instance", {}, []);
+  await Promise.resolve();
+  expect(window).toBe(original);
+  expect(loadURL).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  dismiss();
+  await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  expect(stop).not.toHaveBeenCalled();
+  expect(citationStop).toHaveBeenCalledOnce();
+});
 
 it("server exits before readiness: reports only the startup failure", () => {
   expect(diagnostics.failure).toHaveBeenCalledWith(
@@ -949,8 +975,8 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
       ),
     ).toBe(true),
   );
-
 });
+
 it("does not show the main window until its theme request completes", async () => {
   vi.resetModules();
   handlers.clear();
@@ -1042,7 +1068,9 @@ it("returns to reading after cancelling quit while preparing startup exit", asyn
   ipc.emit("neoread:flushed", event(), "save failed");
   await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
   finishPreparation();
-  await vi.waitFor(() => expect(handlers.has("neoread:check-updates")).toBe(true));
+  await vi.waitFor(() =>
+    expect(handlers.has("neoread:check-updates")).toBe(true),
+  );
   expect(exitAnimation).toHaveBeenCalledWith(true);
   expect(diagnostics.failure).not.toHaveBeenCalled();
 });
@@ -1057,10 +1085,147 @@ it("continues startup if the refusal marker cannot be saved", async () => {
   const { declineReaderMigration } = await import("./legacy-data");
   vi.mocked(declineReaderMigration).mockRejectedValueOnce(new Error("disk full"));
   await import("./index");
-  await vi.waitFor(() => expect(handlers.has("neoread:check-updates")).toBe(true));
+  await vi.waitFor(() =>
+    expect(handlers.has("neoread:check-updates")).toBe(true),
+  );
   expect(legacyMigrate).not.toHaveBeenCalled();
   expect(serverSpawn).toHaveBeenCalledOnce();
-  expect(diagnostics.record).toHaveBeenCalledWith("migration.decline_save_failed", expect.any(Error));
+  expect(diagnostics.record).toHaveBeenCalledWith(
+    "migration.decline_save_failed",
+    expect.any(Error),
+  );
+});
+
+it("pre-window PDF flush: cold Open With imports all files before the window loads and claims them once", async () => {
+  await vi.waitFor(() => expect(settingsResolver).toBeTypeOf("function"));
+  expect(loadURL).not.toHaveBeenCalled();
+  readFileMock.mockResolvedValue(Buffer.from("pdf"));
+  const prevented = vi.fn();
+  app.emit(
+    "open-file",
+    { preventDefault: prevented },
+    "/tmp/中文 空格 (1).pdf",
+  );
+  app.emit("open-file", { preventDefault: prevented }, "/tmp/second.pdf");
+  expect(prevented).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(documentPosts).toHaveLength(2), {
+    timeout: 3000,
+  });
+  expect(loadURL).not.toHaveBeenCalled();
+  settingsResolver!(Response.json({}));
+  await vi.waitFor(() =>
+    expect(handlers.has("neoread:check-updates")).toBe(true),
+  );
+  expect(loadURL).toHaveBeenCalledOnce();
+  expect(handlers.get("neoread:take-opened-files")!(event())).toEqual([
+    { documents: ["doc-1", "doc-2"], large: [] },
+  ]);
+  expect(handlers.get("neoread:take-opened-files")!(event())).toEqual([]);
+});
+
+it("continues a Finder batch after one file fails and reports only its file name", async () => {
+  let documentPosts = 0;
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    if (String(input).endsWith("/api/documents")) {
+      documentPosts++;
+      return Response.json({ id: `doc-${documentPosts}` });
+    }
+    return Response.json({});
+  });
+  readFileMock.mockImplementation(async (path: string) => {
+    if (String(path).includes("bad"))
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return Buffer.from("pdf");
+  });
+  app.emit("open-file", { preventDefault() {} }, "/private/secret/bad.pdf");
+  app.emit("open-file", { preventDefault() {} }, "/tmp/good.pdf");
+  await vi.waitFor(() => expect(showErrorBox).toHaveBeenCalled(), {
+    timeout: 3000,
+  });
+  expect(showErrorBox).toHaveBeenCalledWith(
+    "导入失败",
+    expect.stringContaining("bad.pdf：没有读取权限"),
+  );
+  expect(showErrorBox.mock.calls[0][1]).not.toContain("/private/secret");
+  expect(diagnosticLog).toHaveBeenCalledWith("desktop", {
+    level: "error",
+    event: "open_with.import_failed",
+    count: 1,
+    errorCode: "EACCES",
+  });
+  expect(JSON.stringify(diagnosticLog.mock.calls)).not.toContain("/private");
+  expect(handlers.get("neoread:take-opened-files")!(event())).toEqual([
+    { documents: ["doc-1"], large: [] },
+  ]);
+});
+
+it("opens PDFs from the native picker per file, keeps going after errors and ignores non-PDF paths", async () => {
+  let documentPosts = 0;
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    if (String(input).endsWith("/api/documents")) {
+      documentPosts++;
+      return Response.json({ id: `doc-${documentPosts}` });
+    }
+    return Response.json({});
+  });
+  readFileMock.mockImplementation(async (path: string) => {
+    if (String(path).includes("locked"))
+      throw Object.assign(new Error("denied"), { code: "EPERM" });
+    return Buffer.from("pdf");
+  });
+  showOpenDialog.mockResolvedValueOnce({
+    canceled: false,
+    filePaths: ["/tmp/中文 空格 (1).pdf", "/tmp/locked.pdf", "/tmp/note.txt"],
+  });
+  const result = await handlers.get("neoread:open-pdf-files")!(event());
+  expect(showOpenDialog).toHaveBeenCalledWith(window, {
+    title: "打开 PDF",
+    defaultPath: "/last",
+    properties: ["openFile", "multiSelections"],
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  expect(rememberDirectory).toHaveBeenCalledWith(
+    "/userdata",
+    "papers",
+    "/tmp/中文 空格 (1).pdf",
+  );
+  expect(result).toEqual({
+    documents: ["doc-1"],
+    large: [],
+    errors: ["locked.pdf：没有读取权限"],
+  });
+  showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+  expect(await handlers.get("neoread:open-pdf-files")!(event())).toEqual({
+    documents: [],
+    large: [],
+    errors: [],
+  });
+});
+
+it("hot Open With forwards a PDF to the running window and focuses it", async () => {
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    if (String(input).endsWith("/api/documents"))
+      return Response.json({ id: "doc-hot" });
+    return Response.json({});
+  });
+  readFileMock.mockResolvedValue(Buffer.from("pdf"));
+  expect(handlers.get("neoread:take-opened-files")!(event())).toEqual([]);
+  const main = window as typeof window & {
+    show: ReturnType<typeof vi.fn>;
+    focus: ReturnType<typeof vi.fn>;
+  };
+  main.show.mockClear();
+  main.focus.mockClear();
+  app.emit("open-file", { preventDefault() {} }, "/tmp/hot.pdf");
+  await vi.waitFor(() =>
+    expect(window.webContents.send).toHaveBeenCalledWith(
+      "neoread:open-files",
+      { documents: ["doc-hot"], large: [] },
+    ),
+  );
+  expect(main.show).toHaveBeenCalled();
+  expect(main.focus).toHaveBeenCalled();
+  expect(handlers.get("neoread:take-opened-files")!(event())).toEqual([]);
 });
 
 it("acknowledges a discarded note warning and continues closing without a retry choice", async () => {

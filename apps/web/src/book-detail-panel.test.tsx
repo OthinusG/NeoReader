@@ -9,6 +9,7 @@ import { App } from "./App";
 import { useReaderStore } from "./store";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
+vi.mock("./reader-only", () => ({ readerOnly: false }));
 vi.mock("@neoread/api", () => ({
   RequestError: class extends Error {},
   api: {

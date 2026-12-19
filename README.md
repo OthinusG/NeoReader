@@ -90,6 +90,8 @@ pnpm test          # 运行前后端测试
 pnpm build         # 构建桌面端、服务端、网页端与浏览器插件
 ```
 
+默认启用极简 PDF 阅读模式（仅保留 PDF 阅读、翻译/批注/笔记与 AI，隐藏书库/文库管理入口）。如需在开发或构建时恢复全部管理入口，显式设置 `VITE_NEOREAD_READER_ONLY=0`（例如 `VITE_NEOREAD_READER_ONLY=0 pnpm dev`）。
+
 仓库主要目录一览：
 
 ```text

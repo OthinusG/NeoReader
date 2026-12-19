@@ -25,6 +25,7 @@ import { LiveWorkbench } from "./LiveWorkbench";
 import { WorkbenchActivityProvider, WorkbenchTaskList } from "./WorkbenchActivity";
 import { createWorkbenchComposerStore } from "./composer-store";
 
+vi.mock("../reader-only", () => ({ readerOnly: false }));
 vi.mock("@neoread/api", async (importOriginal) => {
   const original = await importOriginal<typeof NeoReadAPI>();
   return {

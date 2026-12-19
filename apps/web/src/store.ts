@@ -13,6 +13,7 @@ import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 import { trayTransition } from "./tray-transition";
+import { readerOnly } from "./reader-only";
 import { t } from "./i18n";
 let openRevision = 0;
 type ClosedTabGroup = {
@@ -184,6 +185,7 @@ export const useReaderStore = create<{
       });
     // Closing every tab from the reader returns to the library.
     if (
+      !readerOnly &&
       !before.workbench?.active &&
       before.active &&
       requested.includes(before.active.id) &&
@@ -406,23 +408,17 @@ export async function openLinkTarget(target: ReaderLinkTarget) {
 }
 
 let parsedRevision = 0;
-/**
- * Open a document chosen with the system Open With menu. Papers still open only
- * once parsed: the papers library shows progress meanwhile, and a paper that
- * cannot finish is reported instead. A later Open With replaces the wait.
- */
-export async function openWhenParsed(id: string, onWaiting: () => void) {
-  const revision = ++parsedRevision;
-  let doc = useReaderStore.getState().documents.find((d) => d.id === id);
-  if (!doc) {
-    await refreshLibrary();
-    doc = useReaderStore.getState().documents.find((d) => d.id === id);
-  }
-  if (!doc) return false;
+async function waitForParsedDocument(
+  doc: Document,
+  onWaiting: () => void,
+  isCurrent: () => boolean,
+): Promise<Document | null> {
   let waiting = false;
   while (doc.library === "papers") {
-    const job = (await api.processing()).find((job) => job.documentId === id);
-    if (revision !== parsedRevision) return true;
+    const job = (await api.processing()).find(
+      (job) => job.documentId === doc.id,
+    );
+    if (!isCurrent()) return null;
     if (job && job.phase !== "learning") {
       if (job.incomplete)
         throw new Error(
@@ -440,10 +436,127 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
         void updateLibraryPreferences({ mode: "papers" }).catch(() => {});
     }
     await new Promise((resolve) => setTimeout(resolve, 1200));
-    if (revision !== parsedRevision) return true;
+    if (!isCurrent()) return null;
   }
+  return doc;
+}
+
+/**
+ * Resolve a document and wait until a paper has finished its parsing stage.
+ * Returns null when the document is missing or a newer open superseded it.
+ */
+export async function prepareDocumentOpen(
+  id: string,
+  onWaiting: () => void,
+  isCurrent: () => boolean = () => true,
+) {
+  let doc = useReaderStore.getState().documents.find((d) => d.id === id);
+  if (!doc) {
+    await refreshLibrary();
+    doc = useReaderStore.getState().documents.find((d) => d.id === id);
+  }
+  if (!doc) return null;
+  return waitForParsedDocument(doc, onWaiting, isCurrent);
+}
+
+/**
+ * Open a document chosen with the system Open With menu. Papers still open only
+ * once parsed: the papers library shows progress meanwhile, and a paper that
+ * cannot finish is reported instead. A later Open With replaces the wait.
+ */
+export async function openWhenParsed(id: string, onWaiting: () => void) {
+  const revision = ++parsedRevision;
+  const doc = await prepareDocumentOpen(
+    id,
+    onWaiting,
+    () => revision === parsedRevision,
+  );
+  if (revision !== parsedRevision) return true;
+  if (!doc) return false;
   await openLibraryDocument(doc, { id });
   return true;
+}
+
+export type OpenDocumentsResult = {
+  documents: Document[];
+  missing: string[];
+  errors: Array<{ id: string; error: unknown }>;
+  stale: boolean;
+};
+
+/**
+ * Open every document from a Finder, picker or drop batch in one pass. A
+ * later batch replaces an earlier wait so stale batches never steal the view;
+ * parsed documents in the same batch open together as tabs.
+ */
+export async function openDocumentsWhenParsed(
+  ids: string[],
+  onWaiting: () => void,
+): Promise<OpenDocumentsResult> {
+  const revision = ++parsedRevision;
+  const unique = [...new Set(ids)];
+  if (!unique.length)
+    return { documents: [], missing: [], errors: [], stale: false };
+  let available = useReaderStore.getState().documents;
+  if (unique.some((id) => !available.some((doc) => doc.id === id))) {
+    await refreshLibrary();
+    available = useReaderStore.getState().documents;
+  }
+  if (revision !== parsedRevision)
+    return { documents: [], missing: [], errors: [], stale: true };
+  let notified = false;
+  const waitOnce = () => {
+    if (notified || revision !== parsedRevision) return;
+    notified = true;
+    onWaiting();
+  };
+  const results = await Promise.all(
+    unique.map(async (id) => {
+      const doc = available.find((item) => item.id === id);
+      if (!doc) return { kind: "missing" as const, id };
+      try {
+        const prepared = await waitForParsedDocument(
+          doc,
+          waitOnce,
+          () => revision === parsedRevision,
+        );
+        if (!prepared)
+          return {
+            kind:
+              revision === parsedRevision
+                ? ("missing" as const)
+                : ("stale" as const),
+            id,
+          };
+        return { kind: "document" as const, doc: prepared };
+      } catch (error) {
+        return { kind: "error" as const, id, error };
+      }
+    }),
+  );
+  if (revision !== parsedRevision)
+    return { documents: [], missing: [], errors: [], stale: true };
+  const documents = results.flatMap((result) =>
+    result.kind === "document" ? [result.doc] : [],
+  );
+  if (documents.length) {
+    const state = useReaderStore.getState();
+    const first = documents[0];
+    if (libraryMode(state.libraryPreferences) !== first.library)
+      void updateLibraryPreferences({ mode: first.library }).catch(() => {});
+    state.setLinkTarget({ id: first.id });
+    state.openMany(documents);
+  }
+  return {
+    documents,
+    missing: results.flatMap((result) =>
+      result.kind === "missing" ? [result.id] : [],
+    ),
+    errors: results.flatMap((result) =>
+      result.kind === "error" ? [{ id: result.id, error: result.error }] : [],
+    ),
+    stale: false,
+  };
 }
 
 // Cache only safe reproducibility settings in the shell, available after sidecar failure.

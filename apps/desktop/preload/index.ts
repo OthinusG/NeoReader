@@ -102,6 +102,18 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     library: "books" | "papers",
     folder = "",
   ) => ipcRenderer.invoke("neoread:import-large", ids, library, folder),
+  openPDFFiles: (): Promise<{
+    documents: string[];
+    large: Array<{ id: string; name: string; pages: number }>;
+    errors: string[];
+  }> => ipcRenderer.invoke("neoread:open-pdf-files"),
+  claimOpenedFiles: (): Promise<
+    Array<{
+      documents: string[];
+      large: Array<{ id: string; name: string; pages: number }>;
+      errors?: string[];
+    }>
+  > => ipcRenderer.invoke("neoread:take-opened-files"),
   showDocumentFile: (id: string, type: "pdf" | "epub") =>
     ipcRenderer.invoke("neoread:document-file", id, type, "show"),
   openDocumentFile: (id: string, type: "pdf" | "epub") =>
@@ -153,13 +165,22 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
       .then((targets: unknown[]) => targets.forEach(callback));
     return () => ipcRenderer.removeListener("neoread:open-link", listener);
   },
-  onOpenFiles: (callback: (opened: unknown) => void) => {
-    const listener = (_event: unknown, opened: unknown) => callback(opened);
+  onOpenFiles: (
+    callback: (opened: {
+      documents: string[];
+      large: Array<{ id: string; name: string; pages: number }>;
+      errors?: string[];
+    }) => void,
+  ) => {
+    const listener = (
+      _event: unknown,
+      opened: {
+        documents: string[];
+        large: Array<{ id: string; name: string; pages: number }>;
+        errors?: string[];
+      },
+    ) => callback(opened);
     ipcRenderer.on("neoread:open-files", listener);
-    // Files opened before this listener are delivered once.
-    void ipcRenderer
-      .invoke("neoread:take-opened-files")
-      .then((batches: unknown[]) => batches.forEach(callback));
     return () => ipcRenderer.removeListener("neoread:open-files", listener);
   },
   onLibraryChanged: (callback: () => void) => {

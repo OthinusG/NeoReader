@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { readerOnly } from "./reader-only";
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
 import { Plus, RotateCcw, X, Check, ChevronDown, Hammer } from "lucide-react";
@@ -76,8 +77,8 @@ export function DocumentTabs({
   } = useReaderStore();
   const mode = libraryMode(libraryPreferences);
   const library = libraryModes[mode];
-  const hasWorkbench = workbench !== null;
-  const workbenchActive = workbench?.active === true;
+  const hasWorkbench = !readerOnly && workbench !== null;
+  const workbenchActive = !readerOnly && workbench?.active === true;
   const activeReader = workbenchActive ? null : active;
   const activeReaderId = activeReader?.id;
   const [confirming, setConfirming] = useState<string[] | null>(null);
@@ -215,7 +216,9 @@ export function DocumentTabs({
       ? document.getElementById("reader-workbench-tab")
       : activeReaderId
         ? document.getElementById(`document-tab-${activeReaderId}`)
-        : document.getElementById("reader-library-tab");
+        : readerOnly
+          ? null
+          : document.getElementById("reader-library-tab");
     if (workbenchActive || activeReaderId)
       selected?.scrollIntoView?.({
         block: "nearest",
@@ -225,9 +228,10 @@ export function DocumentTabs({
     if (!restoreFocus.current) return;
     const frame = requestAnimationFrame(() => {
       restoreFocus.current = false;
-      (selected ?? document.getElementById("reader-library-panel"))?.focus({
-        preventScroll: true,
-      });
+      (
+        selected ??
+        (readerOnly ? null : document.getElementById("reader-library-panel"))
+      )?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [activeReaderId, tabOrder, hasWorkbench, workbenchActive]);
@@ -246,7 +250,9 @@ export function DocumentTabs({
     for (const id of tabIds) known.current!.add(id);
   });
   // Fade the strip's start edge only where tabs are scrolled out of view.
-  const hasTabs = documentTabsShown({ tabIds, closedTabGroups, workbench });
+  const hasTabs = readerOnly
+    ? tabIds.length > 0
+    : documentTabsShown({ tabIds, closedTabGroups, workbench });
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -289,7 +295,11 @@ export function DocumentTabs({
     <>
       <Tabs
         className="document-tabbar"
-        value={workbenchActive ? "workbench" : (activeReader?.id ?? "library")}
+        value={
+          workbenchActive
+            ? "workbench"
+            : (activeReader?.id ?? (readerOnly ? "" : "library"))
+        }
         onValueChange={(value) => {
           if (value === "library") onLibrary();
           else if (value === "workbench" && workbench) openWorkbench();
@@ -304,17 +314,19 @@ export function DocumentTabs({
           className="document-tabs-list"
           aria-label={t("标签页")}
         >
-          <TabsTrigger
-            id="reader-library-tab"
-            value="library"
-            aria-controls="reader-library-panel"
-            className="document-library-tab"
-            aria-label={t("返回{{name}}", { name: library.short })}
-            title={t("返回{{name}}", { name: library.short })}
-          >
-            <LibraryIcon library={mode} className="size-3.5" />
-          </TabsTrigger>
-          {workbench && (
+          {!readerOnly && (
+            <TabsTrigger
+              id="reader-library-tab"
+              value="library"
+              aria-controls="reader-library-panel"
+              className="document-library-tab"
+              aria-label={t("返回{{name}}", { name: library.short })}
+              title={t("返回{{name}}", { name: library.short })}
+            >
+              <LibraryIcon library={mode} className="size-3.5" />
+            </TabsTrigger>
+          )}
+          {hasWorkbench && (
             // Pinned beside the library tab; it never scrolls with documents.
             <div className="document-workbench-tab">
               <TabsTrigger
@@ -496,7 +508,7 @@ export function DocumentTabs({
                       )}
                     </DropdownMenuItem>
                   ))}
-                  {workbench && (
+                  {hasWorkbench && (
                     <DropdownMenuItem
                       onClick={openWorkbench}
                       aria-current={workbenchActive ? "page" : undefined}
@@ -611,7 +623,7 @@ export function ReadingWorkspaces({
   // Closing the workbench unmounts its panel, not its unsent drafts.
   const [ownComposerStore] = useState(createWorkbenchComposerStore);
   const composerStore = sharedComposerStore ?? ownComposerStore;
-  const workbenchActive = workbench?.active === true;
+  const workbenchActive = !readerOnly && workbench?.active === true;
   const readers = tabIds.map((id) => {
     const doc = documents.find((item) => item.id === id);
     if (!doc) return null;
@@ -645,7 +657,7 @@ export function ReadingWorkspaces({
   return (
     <>
       {readers}
-      {workbench && (
+      {!readerOnly && workbench && (
         <div
           id="reader-workbench-panel"
           className="library-tab-panel"

@@ -330,5 +330,10 @@
   "{{count}} 个结果_other": "{{count}} results",
   "加入对话": "Add to chat",
   "划词翻译": "Translate selection",
-  "切换侧栏（{{shortcut}}）": "Toggle sidebar ({{shortcut}})"
+  "切换侧栏（{{shortcut}}）": "Toggle sidebar ({{shortcut}})",
+  "打开 PDF": "Open PDF",
+  "仅支持 PDF，已跳过其他文件": "Only PDF files are supported; other files were skipped",
+  "数据": "Data",
+  "无法打开 NeoRead": "Couldn't open NeoRead",
+  "Agent 连接、显示、阅读、诊断与数据": "Agent connections, display, reading, diagnostics and data"
 }

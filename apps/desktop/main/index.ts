@@ -119,7 +119,7 @@ let reopenMainWindow: (() => Promise<void>) | undefined;
 let mainWindowOpening: Promise<void> | undefined;
 let quitRequested = false;
 function showMainWindow() {
-  if (quitRequested || quitting) return;
+  if (quitRequested || quitting || closing || flushed) return;
   if (startupWindow) {
     const feedback = startupWindow.nativeWindow;
     if (feedback && !feedback.isDestroyed()) {
@@ -390,6 +390,7 @@ if (!primary) app.quit();
 const pendingLinks: NeoReadLinkTarget[] = [];
 let linksClaimed = false;
 function openLink(link: string) {
+  if (quitRequested || quitting || closing || flushed) return;
   const target = parseNeoReadLink(link);
   if (!target) return;
   if (linksClaimed && window && !window.isDestroyed()) {
@@ -432,44 +433,86 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 type OpenedFiles = {
   documents: string[];
   large: Array<{ id: string; name: string; pages: number }>;
+  errors?: string[];
 };
 const pendingFiles: string[] = [];
 const pendingOpened: OpenedFiles[] = [];
 let openedClaimed = false;
 let filesScheduled: NodeJS.Timeout | undefined;
+let filesFlush: Promise<void> = Promise.resolve();
+const safeImportErrorCode = (code: unknown) =>
+  typeof code === "string" &&
+  ["EPERM", "EACCES", "EBUSY", "ENOENT"].includes(code)
+    ? code
+    : "import";
+function importErrorMessage(error: unknown, path: string) {
+  const code = (error as NodeJS.ErrnoException).code;
+  const name = path.split(/[\\/]/).pop() || path;
+  const detail = error instanceof Error ? error.message : "";
+  const reason =
+    code === "ENOENT"
+      ? "文件不存在或已被移动"
+      : code === "EACCES" || code === "EPERM"
+        ? "没有读取权限"
+        : code === "EBUSY"
+          ? "文件正被占用，暂时无法读取"
+          : detail.split(path).join(name) || "导入失败";
+  return `${name}：${reason}`;
+}
 function openFiles(paths: string[]) {
-  if (!paths.length) return;
+  if (!paths.length || quitRequested || quitting || closing || flushed) return;
   pendingFiles.push(...paths);
   // Finder delivers a multiple selection as separate open-file events.
   if (serverURL && !recoveryServer && !filesScheduled)
     filesScheduled = setTimeout(() => void flushFiles(), 100);
 }
-async function flushFiles() {
+function flushFiles() {
+  filesFlush = filesFlush.then(runFlushFiles, runFlushFiles);
+  return filesFlush;
+}
+async function runFlushFiles() {
   filesScheduled = undefined;
+  if (quitRequested || quitting || closing || flushed) {
+    pendingFiles.length = 0;
+    return;
+  }
   const paths = pendingFiles.splice(0);
   if (!paths.length) return;
   const opened: OpenedFiles = { documents: [], large: [] };
-  try {
-    for (const path of paths) {
+  const failures: string[] = [];
+  const codes: string[] = [];
+  for (const path of paths) {
+    try {
       const { documents, large } = await importPaths(
         [path],
         /\.pdf$/i.test(path) ? "papers" : "books",
       );
       opened.documents.push(...documents);
       opened.large.push(...large);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      codes.push(safeImportErrorCode(code));
+      failures.push(importErrorMessage(error, path));
     }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+  }
+  if (failures.length) {
     diagnostics?.logs.record("desktop", {
       level: "error",
       event: "open_with.import_failed",
-      count: paths.length,
-      errorCode: ["EPERM", "EACCES", "EBUSY", "ENOENT"].includes(code || "")
-        ? code
-        : "import",
+      count: failures.length,
+      errorCode: codes.includes("EACCES")
+        ? "EACCES"
+        : codes.includes("EPERM")
+          ? "EPERM"
+          : codes.includes("EBUSY")
+            ? "EBUSY"
+            : codes.includes("ENOENT")
+              ? "ENOENT"
+              : "import",
     });
-    dialog.showErrorBox("导入失败", (error as Error).message);
+    dialog.showErrorBox("导入失败", failures.join("\n"));
   }
+  if (quitRequested || quitting || closing || flushed) return;
   if (!opened.documents.length && !opened.large.length) return;
   if (openedClaimed && window && !window.isDestroyed()) {
     window.webContents.send("neoread:open-files", opened);
@@ -678,7 +721,13 @@ app
       },
     );
     reopenMainWindow = async () => {
-      if (quitRequested || quitting || (window && !window.isDestroyed()))
+      if (
+        quitRequested ||
+        quitting ||
+        closing ||
+        flushed ||
+        (window && !window.isDestroyed())
+      )
         return;
       flushed = false;
       closing = false;
@@ -870,13 +919,7 @@ app
             }
           }
           flushed = true;
-          if (
-            quitRequested ||
-            restartRequested ||
-            process.platform !== "darwin"
-          )
-            app.quit();
-          else window?.close();
+          app.quit();
         };
         ipcMain.on("neoread:flushed", handler);
       });
@@ -1607,6 +1650,49 @@ app
       });
       return selected.canceled ? null : selected.filePaths[0] || null;
     });
+    ipcMain.handle("neoread:open-pdf-files", async (event) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      if (quitRequested || closing || quitting || flushed)
+        throw new Error("NeoRead 正在关闭");
+      const userData = app.getPath("userData");
+      const selected = await dialog.showOpenDialog(window!, {
+        title: "打开 PDF",
+        defaultPath: await lastImportDirectory(userData, "papers"),
+        properties: ["openFile", "multiSelections"],
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      const result: OpenedFiles = { documents: [], large: [], errors: [] };
+      if (selected.canceled || !selected.filePaths.length) return result;
+      if (selected.filePaths[0])
+        void rememberImportDirectory(
+          userData,
+          "papers",
+          selected.filePaths[0],
+        ).catch((error) =>
+          diagnostics?.record("import.directory_save_failed", error),
+        );
+      for (const path of selected.filePaths) {
+        if (!/\.pdf$/i.test(path)) continue;
+        try {
+          const { documents, large } = await importPaths([path], "papers");
+          result.documents.push(...documents);
+          result.large.push(...large);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          diagnostics?.logs.record("desktop", {
+            level: "error",
+            event: "open_pdf.import_failed",
+            errorCode: safeImportErrorCode(code),
+          });
+          result.errors!.push(importErrorMessage(error, path));
+        }
+      }
+      return result;
+    });
     ipcMain.handle(
       "neoread:import",
       async (event, library: unknown, folder: unknown) => {
@@ -1664,6 +1750,8 @@ app
         return (await importPaths(paths, library, true, folder)).documents;
       },
     );
+    if (!recoveryServer) await flushFiles();
+    if (quitRequested || quitting) return;
     mainWindowOpening = reopenMainWindow();
     await mainWindowOpening;
     mainWindowOpening = undefined;
@@ -1683,7 +1771,6 @@ app
         app.getPath("userData"),
         migration,
       );
-    if (!recoveryServer) await flushFiles();
     ipcMain.handle("neoread:check-updates", (event) => {
       if (
         event.sender !== window?.webContents ||
@@ -1774,5 +1861,5 @@ app.on("before-quit", (event) => {
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => app.quit());
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin" && !quitting) app.quit();
+  if (!quitting) app.quit();
 });

@@ -10,9 +10,9 @@
 
 ## 架构事实
 
-- `apps/desktop`：Electron 主进程。`entry.ts` 先加载启动窗口并在业务 bundle 就绪前排队 `open-file` / `open-url` / `second-instance` / `activate`，随后 `index.ts` 接管。Go 服务通过 pipeline 启动，stdin EOF 是正常停止信号，超时后才强杀。窗口关闭走两阶段 flush（`neoread:flush` → `neoread:flushed`，10 秒超时），`before-quit` 再停止 Go。
-- 外部 PDF 打开链路：`open-file` / `second-instance` / 初始 argv → `openFiles`（100ms 聚合）→ `flushFiles` → `importPaths`（`POST /api/documents` multipart，沿用 Go 去重与 `large-paper` 确认）→ `neoread:open-files` 或待取队列 `pendingOpened`。渲染进程的 `onOpenFiles` 目前只打开第一份，且没有消费 `neoread:take-opened-files`，这是极简模式改造点。
-- 渲染进程：React + Vite，zustand（`apps/web/src/store.ts`）保存文档、标签、主题、AI 配置。`App.tsx` 以 `libraryActive = !active && !workbench?.active` 切换整个书库/文库面板与阅读工作区。AI 侧栏以 `aiConfig.primary` 创建会话，通过 `ChatSession` 订阅既有 SSE；来源引用与回跳复用 `SourceReference`、`Location` 和 `neoread://open?id=...&page=...`。
+- `apps/desktop`：Electron 主进程。`entry.ts` 先加载启动窗口并在业务 bundle 就绪前排队 `open-file` / `open-url` / `second-instance` / `activate`，随后 `index.ts` 接管。Go 服务通过 pipeline 启动，stdin EOF 是正常停止信号，超时后才强杀。窗口关闭走两阶段 flush（`neoread:flush` → `neoread:flushed`，10 秒超时），随后设置退出标志并 `app.quit()`；最后窗口关闭（含 macOS）与 Cmd+Q 都先 flush 再停止 Go/子进程，关闭期间所有打开/链接/activate 回调均被退出标志拦截；关闭单个 PDF 标签不退出。
+- 外部 PDF 打开链路：`open-file` / `second-instance` / 初始 argv → `openFiles`（100ms 聚合）→ 串行 `flushFiles` → `importPaths`（`POST /api/documents` multipart，沿用 Go 去重与 `large-paper` 确认）→ `neoread:open-files` 或待取队列 `pendingOpened`（`neoread:take-opened-files`）。preload 的 `onOpenFiles` 只订阅事件，渲染进程就绪时通过 `claimOpenedFiles()` 一次性认领并在首帧前缓冲；批内全部文档交给 `openDocumentsWhenParsed` 一次打开，失败/大文件/缺失逐项提示，重复文件复用原 `documentId`。
+- 渲染进程：React + Vite，zustand（`apps/web/src/store.ts`）保存文档、标签、主题、AI 配置。`App.tsx` 以 `readerOnly`（`apps/web/src/reader-only.ts`，默认开启，`VITE_NEOREAD_READER_ONLY=0/false/off/no` 恢复管理入口）集中隐藏书库/文库与管理组件；`libraryActive` 在极简模式显示极简空阅读器（`ReaderEmpty.tsx`：打开 PDF 与最多 5 份最近 PDF）。AI 侧栏以 `aiConfig.primary` 创建会话，通过 `ChatSession` 订阅既有 SSE；来源引用与回跳复用 `SourceReference`、`Location` 和 `neoread://open?id=...&page=...`。
 - Go 服务：仅回环地址 + Bearer Token。`chat_sessions` 已有 `provider` 列；`chat_runs`、SSE 事件、审批与续接集中在 `chat_runs.go` / `chat_stream.go` / `chat_approval.go`。`workbench_chat.go` 按请求 provider 覆盖配置后进入 `generation.go` 的适配器。Pi 由 Node 子进程 stdio JSONL 驱动。
 - PDF 能力：PDF.js 负责渲染、文本层、批注、导出；处理器用 PDF.js 提取尺寸/文本、原生 PDFium 渲染页图。`document_page_images.go` 已带按文档修订号缓存的页图与证据结构；`document_tools.go` 已有目录、检索、段落/页读取与引用规则。不要新建第二套 PDF 解析、OCR 或页图管线。
 - CLI：`apps/server/cmd/neoread` 通过书库目录的 `server.json` 发现运行中的本机服务并携带 Bearer Token 调用 API；适合扩展隐藏的 `pdf-mcp` stdio 子命令作为 PDF MCP bridge。

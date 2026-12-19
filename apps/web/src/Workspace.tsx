@@ -173,6 +173,7 @@ import { translationFont } from "./appearance";
 import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
 import { t } from "./i18n";
+import { readerOnly } from "./reader-only";
 import { StatusAction } from "./StatusAction";
 import { panelKey, useScrollMemory } from "./panel-memory";
 function IconButton({
@@ -1753,7 +1754,9 @@ export function Workspace({
     setAnnotationTarget(null);
     void flushProgress().catch((e) => toast.error(e.message));
   }, [active, adapter]);
-  const tabsShown = useReaderStore(documentTabsShown);
+  const tabsShown = useReaderStore((state) =>
+    readerOnly ? state.tabIds.length > 0 : documentTabsShown(state),
+  );
   // With document tabs, the active reader's controls live in the tab bar.
   const [tabHosts, setTabHosts] = useState<{
     actions: HTMLElement;
@@ -2133,9 +2136,11 @@ export function Workspace({
       ) : (
         <header className="neoread-toolbar">
           <div className="neoread-title-group">
-            <IconButton label={t("返回书库")} onClick={back}>
-              <ArrowLeft />
-            </IconButton>
+            {!readerOnly && (
+              <IconButton label={t("返回书库")} onClick={back}>
+                <ArrowLeft />
+              </IconButton>
+            )}
             <IconButton
               label={t("目录与搜索")}
               active={left}

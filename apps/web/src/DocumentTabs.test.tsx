@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   unmounts: [] as string[],
   documents: [] as Document[],
 }));
+vi.mock("./reader-only", () => ({ readerOnly: false }));
 vi.mock("@neoread/api", () => ({
   api: { documents: vi.fn(async () => fixture.documents) },
 }));

@@ -5592,3 +5592,121 @@ textarea.paper-note-editor-input {
   margin-right: 4px;
   vertical-align: -0.12em;
 }
+
+/* Reader-only empty state: restrained open action over a quiet surface. */
+.reader-empty {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+.reader-empty-header {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 14px;
+}
+.app[data-platform="darwin"] .reader-empty-header {
+  padding-left: 104px;
+  -webkit-app-region: drag;
+}
+.app[data-platform="darwin"]
+  .reader-empty-header
+  :is(button, a, input, select, textarea, [role="button"]) {
+  -webkit-app-region: no-drag;
+}
+.reader-empty-main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  padding: 32px 24px 88px;
+  text-align: center;
+}
+.reader-empty-loading,
+.reader-empty-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 360px;
+}
+.reader-empty-loading p,
+.reader-empty-error p {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--muted-foreground);
+}
+.reader-empty-error h1 {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.reader-empty-open {
+  min-width: 176px;
+  height: 44px;
+  gap: 8px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.reader-empty-recent {
+  width: min(420px, 100%);
+  text-align: left;
+}
+.reader-empty-recent h2 {
+  margin-bottom: 10px;
+  padding-inline: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.reader-empty-recent ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reader-empty-recent button {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--foreground);
+}
+.reader-empty-recent button:hover {
+  background: var(--accent);
+}
+.reader-empty-recent button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.reader-empty-recent svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.reader-empty-recent span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-empty * {
+    transition: none;
+    animation: none;
+  }
+}

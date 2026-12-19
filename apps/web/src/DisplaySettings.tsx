@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { readerOnly } from "./reader-only";
 import { RotateCcw } from "lucide-react";
 import {
   validBrandColor,
@@ -154,103 +155,111 @@ export function DisplaySettings() {
           </Tabs>
         </div>
       </section>
-      <section
-        id="settings-library-display"
-        className="space-y-4"
-        data-settings-block
-      >
-        <h3 className="text-sm font-medium">
-          {t("书库", { context: "settings" })}
-        </h3>
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span id="primary-library-label" className="shrink-0">
-            {t("主要模式")}
-          </span>
-          <Tabs
-            className="min-w-0"
-            value={primaryLibraryMode(libraryPreferences)}
-            onValueChange={(value: unknown) => {
-              if (value !== "papers" && value !== "books") return;
-              void updateLibraryPreferences({ primaryMode: value }).catch(
-                showError,
-              );
-            }}
+      {!readerOnly && (
+        <>
+          <section
+            id="settings-library-display"
+            className="space-y-4"
+            data-settings-block
           >
-            <TabsList
-              aria-labelledby="primary-library-label"
-              className="w-full"
-            >
-              {libraryModeOrder.map((mode) => (
-                <TabsTrigger key={mode} value={mode}>
-                  {libraryModes[mode].label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <div>
-            <label id="bilingual-titles-label" htmlFor="bilingual-titles">
-              {t("双语标题")}
-            </label>
-            <p
-              id="bilingual-titles-description"
-              className="text-xs text-muted-foreground"
-            >
-              {t("在原标题下显示已有译名，不会自动翻译。")}
-            </p>
-          </div>
-          <Switch
-            id="bilingual-titles"
-            aria-labelledby="bilingual-titles-label"
-            aria-describedby="bilingual-titles-description"
-            checked={libraryPreferences.showBilingualTitles === true}
-            onCheckedChange={(checked) =>
-              void updateLibraryPreferences({
-                showBilingualTitles: checked,
-              }).catch(showError)
-            }
-          />
-        </div>
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span id="authors-label">{t("显示作者名称")}</span>
-          <Switch
-            aria-labelledby="authors-label"
-            checked={paperPreferences.showAuthors !== false}
-            onCheckedChange={(checked) =>
-              void savePaperPreferences((prefs) => ({
-                ...prefs,
-                showAuthors: checked,
-              }))
-            }
-          />
-        </div>
-        {libraryMode(libraryPreferences) === "papers" && (
-          <fieldset>
-            <legend className="mb-2 text-sm">{t("表格显示列")}</legend>
-            <div className="grid grid-cols-4 gap-x-4 gap-y-3">
-              {columnOrder(paperPreferences).map((column) => (
-                <label
-                  key={column}
-                  htmlFor={`paper-column-${column}`}
-                  className="flex min-w-0 items-center gap-2 text-sm"
+            <h3 className="text-sm font-medium">
+              {t("书库", { context: "settings" })}
+            </h3>
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span id="primary-library-label" className="shrink-0">
+                {t("主要模式")}
+              </span>
+              <Tabs
+                className="min-w-0"
+                value={primaryLibraryMode(libraryPreferences)}
+                onValueChange={(value: unknown) => {
+                  if (value !== "papers" && value !== "books") return;
+                  void updateLibraryPreferences({ primaryMode: value }).catch(
+                    showError,
+                  );
+                }}
+              >
+                <TabsList
+                  aria-labelledby="primary-library-label"
+                  className="w-full"
                 >
-                  <Checkbox
-                    id={`paper-column-${column}`}
-                    checked={visibleColumns(paperPreferences).includes(column)}
-                    onCheckedChange={(checked) =>
-                      void savePaperPreferences((prefs) =>
-                        showColumn(prefs, column, checked),
-                      )
-                    }
-                  />
-                  <span className="truncate">{tableColumnLabel(column)}</span>
-                </label>
-              ))}
+                  {libraryModeOrder.map((mode) => (
+                    <TabsTrigger key={mode} value={mode}>
+                      {libraryModes[mode].label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
             </div>
-          </fieldset>
-        )}
-      </section>
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <div>
+                <label id="bilingual-titles-label" htmlFor="bilingual-titles">
+                  {t("双语标题")}
+                </label>
+                <p
+                  id="bilingual-titles-description"
+                  className="text-xs text-muted-foreground"
+                >
+                  {t("在原标题下显示已有译名，不会自动翻译。")}
+                </p>
+              </div>
+              <Switch
+                id="bilingual-titles"
+                aria-labelledby="bilingual-titles-label"
+                aria-describedby="bilingual-titles-description"
+                checked={libraryPreferences.showBilingualTitles === true}
+                onCheckedChange={(checked) =>
+                  void updateLibraryPreferences({
+                    showBilingualTitles: checked,
+                  }).catch(showError)
+                }
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span id="authors-label">{t("显示作者名称")}</span>
+              <Switch
+                aria-labelledby="authors-label"
+                checked={paperPreferences.showAuthors !== false}
+                onCheckedChange={(checked) =>
+                  void savePaperPreferences((prefs) => ({
+                    ...prefs,
+                    showAuthors: checked,
+                  }))
+                }
+              />
+            </div>
+            {libraryMode(libraryPreferences) === "papers" && (
+              <fieldset>
+                <legend className="mb-2 text-sm">{t("表格显示列")}</legend>
+                <div className="grid grid-cols-4 gap-x-4 gap-y-3">
+                  {columnOrder(paperPreferences).map((column) => (
+                    <label
+                      key={column}
+                      htmlFor={`paper-column-${column}`}
+                      className="flex min-w-0 items-center gap-2 text-sm"
+                    >
+                      <Checkbox
+                        id={`paper-column-${column}`}
+                        checked={visibleColumns(paperPreferences).includes(
+                          column,
+                        )}
+                        onCheckedChange={(checked) =>
+                          void savePaperPreferences((prefs) =>
+                            showColumn(prefs, column, checked),
+                          )
+                        }
+                      />
+                      <span className="truncate">
+                        {tableColumnLabel(column)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+          </section>
+        </>
+      )}
     </>
   );
 }

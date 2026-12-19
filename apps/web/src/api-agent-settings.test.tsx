@@ -10,6 +10,7 @@ import { sectionTarget } from "./settings-destinations";
 import { useReaderStore } from "./store";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
+vi.mock("./reader-only", () => ({ readerOnly: false }));
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
   api: {

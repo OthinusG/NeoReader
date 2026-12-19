@@ -1,10 +1,10 @@
 import { t, locale } from "./i18n";
+import { readerOnly } from "./reader-only";
 import { PiConnectionPanel } from "./PiConnectionPanel";
 import { loadModelCatalog } from "./model-catalog";
 import { useLocalQuota, type LocalQuota } from "./useLocalQuota";
 import { Switch } from "@neoread/ui/components/switch";
 import { PaperServiceSettings } from "./papers/PaperServiceSettings";
-import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
 import { WebSearchSettings } from "./WebSearchSettings";
@@ -19,6 +19,7 @@ import {
   Bot,
   CircleCheck,
   CircleMinus,
+  HardDrive,
   Highlighter,
   LoaderCircle,
   Monitor,
@@ -186,7 +187,7 @@ export function Settings({
   const [journalKey, setJournalKey] = useState("");
   const [journalSaving, setJournalSaving] = useState(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open || readerOnly) return;
     let mounted = true;
     void api
       .journalRankConfig()
@@ -797,9 +798,11 @@ export function Settings({
         <DialogHeader>
           <DialogTitle>{t("设置")}</DialogTitle>
           <DialogDescription className="sr-only">
-            {t("Agent 连接、显示、阅读、诊断与{{library}}", {
-              library: libraryModes[currentLibrary].label,
-            })}
+            {readerOnly
+              ? t("Agent 连接、显示、阅读、诊断与数据")
+              : t("Agent 连接、显示、阅读、诊断与{{library}}", {
+                  library: libraryModes[currentLibrary].label,
+                })}
           </DialogDescription>
         </DialogHeader>
         <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
@@ -821,8 +824,12 @@ export function Settings({
               {t("诊断")}
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <LibraryIcon library={currentLibrary} />
-              {libraryModes[currentLibrary].label}
+              {readerOnly ? (
+                <HardDrive />
+              ) : (
+                <LibraryIcon library={currentLibrary} />
+              )}
+              {readerOnly ? t("数据") : libraryModes[currentLibrary].label}
             </TabsTrigger>
           </TabsList>
           <TabsContent
@@ -835,12 +842,16 @@ export function Settings({
                 <ProxySettings open={open} />
               </div>
             )}
-            <section id="settings-paper-refresh" data-settings-block>
-              <PaperRefreshSettings open={open} />
-            </section>
-            <section id="settings-title-translation" data-settings-block>
-              <PaperTitleTranslationSettings />
-            </section>
+            {!readerOnly && (
+              <>
+                <section id="settings-paper-refresh" data-settings-block>
+                  <PaperRefreshSettings open={open} />
+                </section>
+                <section id="settings-title-translation" data-settings-block>
+                  <PaperTitleTranslationSettings />
+                </section>
+              </>
+            )}
             <section id="settings-annotation-migration" data-settings-block>
               <LegacyAnnotationMigration />
             </section>
@@ -870,7 +881,7 @@ export function Settings({
                 <LibraryLocationSettings open={open} />
               </div>
             )}
-            {currentLibrary === "papers" && (
+            {!readerOnly && currentLibrary === "papers" && (
               <>
                 <div id="settings-cite-plugin" data-settings-block>
                   <CitePluginSettings open={open} />
@@ -912,7 +923,6 @@ export function Settings({
                       }
                     />
                   </label>
-                  <AutoTranslationSettings theme={theme} setTheme={setTheme} />
                 </section>
                 <section id="settings-journal-rank" data-settings-block>
                   <h3 className="mb-3 text-sm font-medium">{t("期刊指标")}</h3>

@@ -18,6 +18,7 @@ import { GPUSettings } from "./GPUSettings";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
 import { OCRSettings } from "./OCRSettings";
 import { SelectionToolsSetting } from "./SelectionToolsSetting";
+import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { useReaderStore } from "./store";
 
 const positionLabels: Record<AnnotationToolbarPosition, () => string> = {
@@ -207,6 +208,7 @@ export function ReadingSettings({ open }: { open: boolean }) {
           />
         </div>
         <OriginalImageSettings theme={theme} setTheme={setTheme} />
+        <AutoTranslationSettings theme={theme} setTheme={setTheme} />
       </section>
       <section
         id="settings-processing"

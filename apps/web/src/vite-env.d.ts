@@ -63,6 +63,18 @@ interface Window {
       library: "books" | "papers",
       folder?: string,
     ) => Promise<string[]>;
+    openPDFFiles?: () => Promise<{
+      documents: string[];
+      large: Array<{ id: string; name: string; pages: number }>;
+      errors: string[];
+    }>;
+    claimOpenedFiles?: () => Promise<
+      Array<{
+        documents: string[];
+        large: Array<{ id: string; name: string; pages: number }>;
+        errors?: string[];
+      }>
+    >;
     showDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     openDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     chatFileHasPath?: (file: File) => boolean;
@@ -97,6 +109,7 @@ interface Window {
       callback: (opened: {
         documents: string[];
         large: Array<{ id: string; name: string; pages: number }>;
+        errors?: string[];
       }) => void,
     ) => () => void;
     onBeforeClose: (
