@@ -2,15 +2,17 @@
   <img src="assets/logo/neoread-logo.svg" width="112" alt="NeoRead logo" />
 </p>
 
-<h1 align="center">NeoRead</h1>
+<h1 align="center">NeoRead 精简版</h1>
 
 <p align="center">
-  <b>简体中文</b> · <a href="README.en.md">English</a> · <a href="https://neoread.app/">官网</a> · <a href="https://github.com/cynicalight/NeoRead/releases/latest">下载</a>
+  <b>简体中文</b> · <a href="README.en.md">English</a> · <a href="https://neoread.app/">官网</a> · <a href="https://github.com/cynicalight/NeoRead/releases/latest">下载上游版</a>
 </p>
 
 > NeoRead的命名灵感完全来源于NeoVim，纪念那个离我渐渐远去的古法编辑器。
 
-本地优先的 EPUB / PDF 阅读器，面向长篇书籍与短篇文献，兼顾原版排版、双语对照与可溯源的 AI 助读。
+**这是以 PDF 阅读为主的 NeoRead 精简版。** 默认隐藏书库、文库管理和 EPUB 入口，保留 PDF 批注、双栏翻译和 AI 助读。双击 PDF 即可阅读原文，版面解析在后台进行。
+
+本页的官网和下载链接指向上游项目。体验精简版请使用本分支源码构建。
 
 <p align="center">
   <img src="website/assets/screenshots/bilingual-reading-ai.webp" alt="NeoRead 双语对照阅读界面：顶部多文档标签页与阅读模式切换，中间原文与译文段落联动对照，右侧 Agent 溯源问答" />

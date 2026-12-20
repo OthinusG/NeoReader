@@ -2,15 +2,17 @@
   <img src="assets/logo/neoread-logo.svg" width="112" alt="NeoRead logo" />
 </p>
 
-<h1 align="center">NeoRead</h1>
+<h1 align="center">NeoRead Lite</h1>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <b>English</b> · <a href="https://neoread.app/">Website</a> · <a href="https://github.com/cynicalight/NeoRead/releases/latest">Download</a>
+  <a href="README.md">简体中文</a> · <b>English</b> · <a href="https://neoread.app/">Website</a> · <a href="https://github.com/cynicalight/NeoRead/releases/latest">Upstream download</a>
 </p>
 
 > The name NeoRead is inspired entirely by NeoVim — a tribute to the classic editor slowly drifting further away from me.
 
-A local-first EPUB / PDF reader for long-form books and short-form articles & literature, combining native layout fidelity, side-by-side translation, and source-grounded AI assistance.
+**NeoRead Lite is a streamlined edition focused on PDF reading.** Library management and EPUB entry points are hidden by default. PDF annotations, side-by-side translation, and AI assistance remain available. Double-click a PDF to start reading while layout analysis runs in the background.
+
+The website and download links on this page point to the upstream project. Build this branch from source to use NeoRead Lite.
 
 <p align="center">
   <img src="website/assets/screenshots/bilingual-reading-ai.webp" alt="NeoRead bilingual reading interface: multi-document tabs and view switcher on top, synced side-by-side original and translation in the center, and source-grounded Agent Q&A on the right" />

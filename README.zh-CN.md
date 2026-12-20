@@ -1,4 +1,4 @@
-# NeoRead
+# NeoRead 精简版
 
 中文文档已移至默认的 [README](README.md)。
 
