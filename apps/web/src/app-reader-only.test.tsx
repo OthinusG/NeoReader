@@ -291,20 +291,19 @@ it("buffers live Finder batches until startup finishes and dedupes opened tabs",
   expect(desktop.onOpenFiles).toHaveBeenCalledOnce();
 });
 
-it("queues live batches while a claimed PDF is still parsing", async () => {
-  let p1Reads = 0;
+it("opens cold and live PDFs without waiting for background layout", async () => {
   vi.mocked(api.documents).mockResolvedValue([p1, p2]);
-  vi.mocked(api.processing).mockImplementation(async () => {
-    p1Reads += 1;
-    return p1Reads === 1
-      ? [{ ...ready("p1"), phase: "learning" }]
-      : [ready("p1"), ready("p2")];
-  });
+  vi.mocked(api.processing).mockResolvedValue([
+    { ...ready("p1"), phase: "learning", status: "running" },
+  ]);
   installDesktop({
     claimOpenedFiles: vi.fn(async () => [{ documents: ["p1"], large: [] }]),
   });
   await mount();
-  await waitFor(() => expect(p1Reads).toBeGreaterThan(0), 5000);
+  await waitFor(() => {
+    expect(host.querySelector('[data-testid="workspace-p1"]')).not.toBeNull();
+    expect(host.querySelector(".reader-empty-loading")).toBeNull();
+  });
   await act(async () => {
     openFiles!({ documents: ["p2"], large: [] });
   });
@@ -313,6 +312,7 @@ it("queues live batches while a claimed PDF is still parsing", async () => {
     expect(host.querySelector('[data-testid="workspace-p2"]')).not.toBeNull();
   }, 5000);
   expect(useReaderStore.getState().active?.id).toBe("p2");
+  expect(api.processing).not.toHaveBeenCalled();
 });
 
 it("lists only the five most recent PDFs and opens one from the empty reader", async () => {
@@ -362,7 +362,9 @@ it("lists only the five most recent PDFs and opens one from the empty reader", a
     }),
   ];
   vi.mocked(api.documents).mockResolvedValue(recent);
-  vi.mocked(api.processing).mockResolvedValue([ready("new")]);
+  vi.mocked(api.processing).mockResolvedValue([
+    { ...ready("new"), phase: "learning", status: "failed" },
+  ]);
   installDesktop();
   await mount();
   await waitFor(() => {

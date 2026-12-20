@@ -48,3 +48,4 @@
 
 - 打包脚本通过 Node 调用 pnpm，需使用 JavaScript 版 pnpm 10.30.3。独立二进制版会导致 Node 误解析可执行文件。用 Node 22 对齐 CI。
 - Fresh desktop libraries seed a sample PDF. Lifecycle checks must match imported IDs by content and compare stored files instead of counting every document.
+- Reader-only PDF opens must not wait for paper processing. PDF.js reads the stored original directly, while the workspace can load blocks after extraction. A long PDF kept the cold-start screen visible for about 80 seconds under the old gate. Keep management-mode tests separate.

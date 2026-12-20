@@ -40,3 +40,7 @@ NeoRead 是本地优先的 PDF / EPUB 阅读器。Electron 负责窗口、文件
 - For explicit Work sessions, broker ACP fs requests over the private worker pipe through Go's scoped workspace and existing tool audit. Reject paths outside the root, partial files and unapproved writes. Do not grant shell execution without a usable approval flow.
 - Advertise one terminal only for a trusted full-access document workspace and a run requesting per-command approval (each). Reuse chatRun.approve, Work audit and Pi process group cleanup. Restrict cwd to the selected root, reject environment overrides, cap output and cancel children on exit. Test denial and approved execution with an isolated process.
 - On a hosted macOS runner, package the app, inspect the PDF handler, use Launch Services to import synthetic PDFs cold and warm, check deduplication in an isolated SQLite library, then request quit and verify the app and descendants exit. This is a lifecycle test, not visual acceptance.
+
+## Reader startup regression
+
+The reader-only PDF path must mount the original PDF while layout extraction is pending, missing or failed. Cover cold and warm Finder opens and recent files with processing unavailable. Keep the existing paper gate in management mode and leave the PDF.js error path and background processing intact. Validate both modes with focused tests and package separately from any running build.

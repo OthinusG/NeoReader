@@ -4,6 +4,7 @@ import type { Processing } from "@neoread/core";
 import { openDocumentsWhenParsed, useReaderStore } from "./store";
 import { paper } from "./papers/fixtures";
 
+vi.mock("./reader-only", () => ({ readerOnly: false }));
 vi.mock("@neoread/api", () => ({
   api: {
     documents: vi.fn(),

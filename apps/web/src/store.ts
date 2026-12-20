@@ -375,13 +375,17 @@ type ReaderLinkTarget = NeoReadLinkTarget & {
   fromNote?: boolean;
 };
 
-/** Check the persisted parsing stage before entering a paper reader. */
+// PDF.js opens the original file independently of background layout extraction.
+function requiresParsedPaper(doc: Document) {
+  return doc.library === "papers" && !(readerOnly && doc.type === "pdf");
+}
+
 export async function openLibraryDocument(
   doc: Document,
   target?: ReaderLinkTarget,
 ) {
   const revision = ++openRevision;
-  if (doc.library === "papers") {
+  if (requiresParsedPaper(doc)) {
     const jobs = await api.processing();
     if (revision !== openRevision) return false;
     const job = jobs.find((job) => job.documentId === doc.id);
@@ -414,7 +418,7 @@ async function waitForParsedDocument(
   isCurrent: () => boolean,
 ): Promise<Document | null> {
   let waiting = false;
-  while (doc.library === "papers") {
+  while (requiresParsedPaper(doc)) {
     const job = (await api.processing()).find(
       (job) => job.documentId === doc.id,
     );
@@ -460,7 +464,7 @@ export async function prepareDocumentOpen(
 }
 
 /**
- * Open a document chosen with the system Open With menu. Papers still open only
+ * Open a document chosen with the system Open With menu. In management mode, papers open only
  * once parsed: the papers library shows progress meanwhile, and a paper that
  * cannot finish is reported instead. A later Open With replaces the wait.
  */

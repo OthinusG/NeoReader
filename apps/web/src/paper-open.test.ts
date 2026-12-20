@@ -9,6 +9,7 @@ import {
 } from "./store";
 import { paper } from "./papers/fixtures";
 
+vi.mock("./reader-only", () => ({ readerOnly: false }));
 vi.mock("@neoread/api", () => ({
   api: {
     processing: vi.fn(),
