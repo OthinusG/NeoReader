@@ -4,10 +4,17 @@
 
 ## 当前基线
 
-- `main` 基线：`974bf0de`（0.14.1）。本任务在独立 worktree `/Users/wqin/workplace/NeoRead-pdf-reader-qodercn`、分支 `feat/pdf-reader-qodercn` 上完成，已授权推送该任务分支运行 CI，不合并、不发布。
+- `main` 基线：上游 `d515cbdb`（2026-12-21，含 974bf0de 之后的 11 个上游提交）。精简阅读与 Qoder CN 接入以提交序列形式重放在该基线上（分支 `feat/pdf-reader-qodercn-rebased`，不合并、不发布）。原始实现基线为 `974bf0de`（0.14.1）。
 - 本地真实书库与用户数据不得用于自动化测试或迁移。测试使用临时目录、合成 PDF/EPUB 和本地 mock 服务。
-- 根目录无 `AGENTS.local.md`、无 `MEMORY.md`、`~/.codex/templates` 无模板；本文件即长期记忆入口。
-- 已提交阶段：Phase 0 `65551513`（规格与长期决策）、Phase 1 `988204d6`（默认极简阅读与外部 PDF 打开）；Phase 2 为 Qoder CN ACP Provider 与只读 PDF MCP。
+- 根目录无 `AGENTS.local.md`；本文件即长期记忆入口。
+- 提交序列：`docs(spec)` 规格与长期决策 → `feat(reader)` 默认极简阅读与外部 PDF 打开 → `feat(qoder)` Qoder CN ACP Provider 与只读 PDF MCP → 权限/会话修复、桌面打包验证、CI 与 README。每个提交可独立审查与回退；后续重放不改写提交边界。
+
+## 上游同步与重新应用
+
+- 上游更新后，在功能分支工作区运行 `node scripts/reapply-upstream.mjs`：脚本会确保 `upstream` 远程存在、`git fetch upstream main`、将当前分支全部提交 rebase 到 `upstream/main`，随后运行 `pnpm typecheck`；`--full` 追加 `pnpm test`，`--no-verify` 跳过检查。脚本拒绝在 `main` 或脏工作区上运行。
+- 首次重放（2026-12-21）：15 个提交无冲突重放到 `d515cbdb`；验证 `pnpm typecheck` 通过、Go 全部测试通过、Vitest 全量仅剩 Node 26 下两条已知失败（见下），`build:agent`/`build:server`/`build:connector`/web/desktop 构建通过。
+- 冲突热点：`apps/web/src/App.tsx`（reader-only 分支包裹极简/管理界面）、`Settings.tsx`、`store.ts`、`style.css`、`apps/server/internal/neoread/server.go` 与 `connections.go`（Qoder provider 注册）。解决冲突时先保留上游新逻辑，再接回精简与 Qoder 增量；上游改动 `connections.go` 的 provider/探测逻辑时同步检查 `qoder` 分支（`validAgent`、`configPrint`、`publicConfig`、`testConnection`）。
+- CI 的 push 触发使用 `feat/pdf-reader-qodercn*` 通配，重放后的分支名也可自动运行完整检查。
 
 ## 架构事实
 
@@ -44,6 +51,7 @@
 
 - 现有 `docs/spec.md` 停留在 v0.1，已在本任务中更新为当前架构与改造契约。
 - 本机验证环境只有 Node v26.15.0（CI 使用 Node 22）：全量 `pnpm test` 中 `custom-prompts.test.tsx` 因 jsdom 下 `localStorage` 不可用失败，`LiveWorkbench.test.tsx` 单独运行通过、全量并发时可能超时；其余 Vitest 与 Go 测试通过。Go 测试需传入 `GOPROXY` 与本机 PDFium/版面模型缓存路径（`NEOREAD_BUILD_PDFIUM`、`NEOREAD_BUILD_LAYOUT_MODEL`）。
+- 本机无法访问 `huggingface.co` 时，`pnpm build` 在 `build:processor` 下载版面模型处失败；不影响其余子包单独构建，验证前端/服务端/Agent 改动可直接运行各自构建命令。
 - 新增依赖、OpenAPI 与生成类型、测试和文档必须与对应阶段改动同提交，保持每个提交可独立验证、可回退。
 
 - 打包脚本通过 Node 调用 pnpm，需使用 JavaScript 版 pnpm 10.30.3。独立二进制版会导致 Node 误解析可执行文件。用 Node 22 对齐 CI。

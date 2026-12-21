@@ -3,7 +3,7 @@ name: CI
 # Direct pushes to main skip CI; pull requests and manual runs keep the full checks.
 on:
   push:
-    branches: [feat/pdf-reader-qodercn]
+    branches: ["feat/pdf-reader-qodercn*"]
   pull_request:
   workflow_dispatch:
 
