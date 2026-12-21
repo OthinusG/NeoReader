@@ -4,7 +4,8 @@
 
 ## 当前基线
 
-- `main` 基线：上游 `d515cbdb`（2026-12-21，含 974bf0de 之后的 11 个上游提交）。精简阅读与 Qoder CN 接入以提交序列形式重放在该基线上（分支 `feat/pdf-reader-qodercn-rebased`，不合并、不发布）。原始实现基线为 `974bf0de`（0.14.1）。
+- `main` 基线：上游 `d515cbdb`（2026-12-21，含 974bf0de 之后的 11 个上游提交）。精简阅读与 Qoder CN 接入以提交序列形式重放在该基线上（分支 `feat/pdf-reader-qodercn`，不合并、不发布）。原始实现基线为 `974bf0de`（0.14.1）。
+- 2026-12-21 同步结果：`origin/main` 已快进到 `d515cbdb`；`origin/feat/pdf-reader-qodercn` 已通过 `--force-with-lease` 从旧 `7cd77447` 更新为重放后的 `b0f4b66c`（16 个提交，基线 `d515cbdb`）。
 - 本地真实书库与用户数据不得用于自动化测试或迁移。测试使用临时目录、合成 PDF/EPUB 和本地 mock 服务。
 - 根目录无 `AGENTS.local.md`；本文件即长期记忆入口。
 - 提交序列：`docs(spec)` 规格与长期决策 → `feat(reader)` 默认极简阅读与外部 PDF 打开 → `feat(qoder)` Qoder CN ACP Provider 与只读 PDF MCP → 权限/会话修复、桌面打包验证、CI 与 README。每个提交可独立审查与回退；后续重放不改写提交边界。
@@ -51,9 +52,8 @@
 
 - 现有 `docs/spec.md` 停留在 v0.1，已在本任务中更新为当前架构与改造契约。
 - 本机验证环境只有 Node v26.15.0（CI 使用 Node 22）：全量 `pnpm test` 中 `custom-prompts.test.tsx` 因 jsdom 下 `localStorage` 不可用失败，`LiveWorkbench.test.tsx` 单独运行通过、全量并发时可能超时；其余 Vitest 与 Go 测试通过。Go 测试需传入 `GOPROXY` 与本机 PDFium/版面模型缓存路径（`NEOREAD_BUILD_PDFIUM`、`NEOREAD_BUILD_LAYOUT_MODEL`）。
-- 本机无法访问 `huggingface.co` 时，`pnpm build` 在 `build:processor` 下载版面模型处失败；不影响其余子包单独构建，验证前端/服务端/Agent 改动可直接运行各自构建命令。
-- 新增依赖、OpenAPI 与生成类型、测试和文档必须与对应阶段改动同提交，保持每个提交可独立验证、可回退。
-
-- 打包脚本通过 Node 调用 pnpm，需使用 JavaScript 版 pnpm 10.30.3。独立二进制版会导致 Node 误解析可执行文件。用 Node 22 对齐 CI。
+- 本机直连 `huggingface.co` 会 DNS 失败；`pnpm build`/`pnpm package` 前需导出 `HTTP_PROXY`/`HTTPS_PROXY`（本机 Clash Verge 的 HTTP 端口，2026-12-21 为 `127.0.0.1:7897`，以 `lsof -nP -iTCP -sTCP:LISTEN` 为准），供 `build:processor` 下载版面模型与 PDFium；否则在 `build:processor` 失败，其余子包可单独构建。
+- 打包脚本通过 Node 调用 pnpm（`node $npm_execpath build`），系统独立二进制版 pnpm 会被误当作 JS 解析；需使用 JavaScript 版 pnpm 10.30.3，例如临时安装 `npm install --prefix /tmp/neoread-pnpm pnpm@10.30.3` 后运行 `node /tmp/neoread-pnpm/node_modules/pnpm/bin/pnpm.cjs package`。本机 Node v26.15.0 + `NODE_OPTIONS=--max-old-space-size=6144` 已完整通过打包与冒烟（2026-12-21），产物为 `release/mac-arm64/NeoRead.app`、`release/NeoRead-0.14.1-mac-arm64.dmg`（ULMO）和同名 `.zip`。
+- `scripts/check-reader-macos.sh` 依赖 GitHub 托管 runner 的干净环境，会注册 Launch Services 并写入默认书库，本地自用打包后不要直接运行；本地验证以 `scripts/package-smoke.mjs` 为准。
 - Fresh desktop libraries seed a sample PDF. Lifecycle checks must match imported IDs by content and compare stored files instead of counting every document.
 - Reader-only PDF opens must not wait for paper processing. PDF.js reads the stored original directly, while the workspace can load blocks after extraction. A long PDF kept the cold-start screen visible for about 80 seconds under the old gate. Keep management-mode tests separate.
