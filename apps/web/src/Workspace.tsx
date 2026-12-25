@@ -2532,6 +2532,7 @@ export function Workspace({
               </TabsList>
               <TabsContent
                 value="ai"
+                keepMounted
                 className="ai-panel"
                 {...fileInput.drop}
                 style={assistantStyle}

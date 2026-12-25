@@ -420,7 +420,7 @@ async function main(): Promise<void> {
   let sequence = 0;
   const pending = new Map<string, (content?: string) => void>();
   const writable = (mode?: string) =>
-    ["workspace-write", "workspace-native", "full-access"].includes(mode ?? "");
+    ["workspace-write", "default", "full-access"].includes(mode ?? "");
   const workspaceFile = (session: string, path: string, content?: string) => {
     const mode = request?.workPermission;
     if (!collecting || session !== sessionId || !isAbsolute(path) ||

@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 )
 
+const qoderTerminalOutputLimit = 96 << 10
+
 // A terminal belongs to one worker. Only the output collector runs concurrently.
 type qoderTerminal struct {
 	mu        sync.Mutex
@@ -58,7 +60,7 @@ func (r qoderWorkerRequest) startTerminal(ctx context.Context, e qoderWorkerEven
 	run := ctx.Value(chatSteerKey{}).(*chatSteerBridge).run
 	key := id()
 	event := piEvent{piRoute: piRoute{Thread: r.chat.SessionID, Turn: run.record.ID, Attempt: key}, rpcID: key, ItemID: key, Name: "terminal", Args: json.RawMessage(jsonText(map[string]any{"command": e.Command, "args": e.Arguments}))}
-	decision, err := run.approve(ctx, event)
+	decision, err := run.approve(ctx, event, workAction{reason: "运行终端命令可能修改文件、访问工作区外的内容或联网"})
 	if err != nil || decision != "approve" {
 		return nil, os.ErrPermission
 	}
@@ -71,7 +73,7 @@ func (r qoderWorkerRequest) startTerminal(ctx context.Context, e qoderWorkerEven
 		return nil, os.ErrPermission
 	}
 	task, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	t := &qoderTerminal{key: key, limit: max(0, min(e.Limit, workspaceToolTextLimit)), cancel: cancel, done: make(chan struct{})}
+	t := &qoderTerminal{key: key, limit: max(0, min(e.Limit, qoderTerminalOutputLimit)), cancel: cancel, done: make(chan struct{})}
 	cmd := exec.CommandContext(task, e.Command, e.Arguments...)
 	cmd.Dir = r.root.Name()
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(s string) bool {

@@ -35,7 +35,7 @@ type Server struct {
 	processingReady        <-chan struct{}
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
-	workspaceWriteMu       sync.Mutex
+	workGrants             workGrants
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex
@@ -262,6 +262,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
 	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
 	mux.HandleFunc("POST /api/chat-workspaces", s.registerChatWorkspace)
+	mux.HandleFunc("POST /api/chat-workspaces/default-directory", s.defaultChatWorkspaceDirectory)
 	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
 	mux.HandleFunc("PATCH /api/chat-workspaces/{workspace}", s.renameChatWorkspace)
 	mux.HandleFunc("DELETE /api/chat-workspaces/{workspace}/sessions", s.deleteChatWorkspaceSessions)
@@ -773,11 +774,6 @@ func validLocation(data json.RawMessage, kind string) bool {
 	return l.Href != "" && err == nil && l.Progression >= 0 && l.Progression <= 1 && validEPUBLocator(l.Locator, l.Href) && validEPUBTranslationLocations(data) && validEPUBBlockLocation(data)
 }
 func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
-		return
-	}
 	var v struct {
 		Title           json.RawMessage            `json:"title"`
 		Author          json.RawMessage            `json:"author"`
@@ -795,7 +791,26 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
-	var title, author, category, tags, folders, library, metadata, status any
+	// Metadata patches must start from the latest saved snapshot, including
+	// dismissals made in other windows. Keep progress-only writes lightweight.
+	var tx *sql.Tx
+	var err error
+	read, write := s.Store.DB.QueryRow, s.Store.DB.Exec
+	if v.Metadata != nil || v.Title != nil || v.Library != nil {
+		tx, err = s.Store.DB.BeginTx(r.Context(), nil)
+		if err != nil {
+			fail(w, 500, "保存失败")
+			return
+		}
+		defer tx.Rollback()
+		read, write = tx.QueryRow, tx.Exec
+	}
+	d, err := scanDocument(read(`SELECT `+documentColumns+` FROM documents WHERE id=?`, r.PathValue("id")))
+	if err != nil {
+		fail(w, 404, "文档不存在")
+		return
+	}
+	var title, author, category, tags, folders, library, metadata any
 	if v.Title != nil {
 		title, err = metadataText(v.Title, 300, false)
 		if err != nil {
@@ -831,15 +846,9 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(m)
 		metadata = string(b)
 	}
-	if v.Status != nil {
-		if !validReadingStatus(*v.Status) {
-			fail(w, 400, "阅读状态须为未读、在读或已读")
-			return
-		}
-		status = *v.Status
-	} else if v.Percentage != nil && *v.Percentage > 0 && d.ReadingStatus == "unread" {
-		// Reading starts on the first progress; finishing stays a user decision.
-		status = "reading"
+	if v.Status != nil && !validReadingStatus(*v.Status) {
+		fail(w, 400, "阅读状态须为未读、在读或已读")
+		return
 	}
 	if v.Category != nil {
 		var c string
@@ -916,8 +925,11 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	if v.Progress != nil {
 		progress = string(v.Progress)
 	}
-	query := "UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?"
-	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, status, category, category, category, d.ID}
+	// Check the current status at write time so a progress save cannot undo a concurrent manual mark.
+	query := `UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),
+		reading_status=COALESCE(?,CASE WHEN reading_status='unread' AND ?>0 THEN 'reading' ELSE reading_status END),
+		category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?`
+	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, v.Status, v.Percentage, category, category, category, d.ID}
 	if v.ExpectedFolders != nil {
 		if v.Folders == nil {
 			fail(w, 400, "须同时指定分类")
@@ -929,8 +941,8 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		query += " AND (SELECT json_group_array(value) FROM json_each(folders)) = (SELECT json_group_array(value) FROM json_each(?))"
 		args = append(args, string(expected))
 	}
-	result, err := s.Store.DB.Exec(query, args...)
-	if err != nil {
+	result, err := write(query, args...)
+	if err != nil || (tx != nil && tx.Commit() != nil) {
 		fail(w, 500, "保存失败")
 		return
 	}

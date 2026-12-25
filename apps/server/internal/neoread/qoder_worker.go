@@ -20,7 +20,10 @@ import (
 	"neoread.local/server/internal/runtimeenv"
 )
 
-const qoderWorkerLineLimit = 4 << 20
+const (
+	qoderWorkerLineLimit    = 4 << 20
+	qoderWorkspaceTextLimit = 96 << 10
+)
 
 type qoderPromptBlock struct {
 	Type     string `json:"type"`
@@ -335,6 +338,9 @@ func (r qoderWorkerRequest) workspaceFile(ctx context.Context, e qoderWorkerEven
 	if grantsNativeTools(permission) {
 		permission = workWorkspaceWrite
 	}
+	if permission != workReadOnly && permission != workWorkspaceWrite {
+		return "", false
+	}
 	args := map[string]string{"path": path}
 	switch e.Name {
 	case "workspace_read":
@@ -346,24 +352,84 @@ func (r qoderWorkerRequest) workspaceFile(ctx context.Context, e qoderWorkerEven
 	default:
 		return "", false
 	}
-	result, err := r.chat.callScopedWorkspaceTool(ctx, r.root, permission, e.Name, json.RawMessage(jsonText(args)), id())
-	if err != nil || len(result) != 1 {
+	rawArgs := json.RawMessage(jsonText(args))
+	activity := ToolActivity{ID: id(), Kind: "tool", Tool: e.Name, Title: e.Name, Status: "running", Work: r.chat.hostToolTrace(rawArgs)}
+	if err := r.chat.recordTool(activity); err != nil {
 		return "", false
 	}
-	block, ok := result[0].(map[string]string)
-	var reply struct {
-		Content    *string
-		NextOffset *int
-		Saved      bool
+	content, err := qoderWorkspaceText(ctx, r.root, permission, e.Name, path, e.Content)
+	activity.Status = "completed"
+	if err != nil {
+		activity.Status = "failed"
+		activity.Detail = err.Error()
 	}
-	if !ok || json.Unmarshal([]byte(block["text"]), &reply) != nil || reply.NextOffset != nil {
+	if ctx.Err() != nil {
+		activity.Status = "cancelled"
+	}
+	result := any(map[string]any{"path": path, "saved": err == nil})
+	if e.Name == "workspace_read" {
+		result = map[string]any{"content": content}
+	}
+	if err != nil {
+		result = map[string]string{"error": "workspace_tool_failed", "message": err.Error()}
+	}
+	activity.workResult(json.RawMessage(jsonText(result)))
+	if err := r.chat.recordTool(activity); err != nil {
+		return "", false
+	}
+	if ctx.Err() != nil || err != nil {
 		return "", false
 	}
 	if e.Name == "workspace_write" {
-		return "", reply.Saved
+		return "", true
 	}
-	if reply.Content == nil {
-		return "", false
+	return content, true
+}
+
+func qoderWorkspaceText(ctx context.Context, root *os.Root, permission, name, path string, content *string) (string, error) {
+	operation := "read"
+	args := map[string]any{"op": operation, "path": filepath.ToSlash(path)}
+	if name == "workspace_write" {
+		args["op"] = "write"
+		args["content"] = []byte(*content)
 	}
-	return *reply.Content, true
+	blocks, err := runWorkspaceOperation(ctx, root, permission, json.RawMessage(jsonText(args)))
+	if err != nil {
+		return "", err
+	}
+	if len(blocks) != 1 {
+		return "", errors.New("工作区操作失败")
+	}
+	block, ok := blocks[0].(map[string]string)
+	if !ok {
+		return "", errors.New("工作区操作失败")
+	}
+	var reply struct {
+		Value   json.RawMessage `json:"value"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal([]byte(block["text"]), &reply) != nil {
+		return "", errors.New("工作区操作失败")
+	}
+	if reply.Code != "" {
+		return "", errors.New(reply.Message)
+	}
+	if name == "workspace_write" {
+		return "", nil
+	}
+	var file struct {
+		Data []byte
+		Mime string
+	}
+	if json.Unmarshal(reply.Value, &file) != nil {
+		return "", errors.New("工作区操作失败")
+	}
+	if file.Mime != "" {
+		return "", errors.New("只支持读取 UTF-8 文本文件")
+	}
+	if len(file.Data) > qoderWorkspaceTextLimit {
+		return "", errors.New("工作区文件超过大小上限")
+	}
+	return string(file.Data), nil
 }

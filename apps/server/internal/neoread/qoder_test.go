@@ -634,10 +634,11 @@ func TestQoderTerminalApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	run := &chatRun{changed: make(chan struct{})}
+	ctx := context.WithValue(t.Context(), chatSteerKey{}, &chatSteerBridge{run: &chatRun{changed: make(chan struct{})}})
+	run := ctx.Value(chatSteerKey{}).(*chatSteerBridge).run
+	run.ctx = ctx
 	run.record.SessionID = "session"
 	run.record.ApprovalPolicy = "each"
-	ctx := context.WithValue(t.Context(), chatSteerKey{}, &chatSteerBridge{run: run})
 	r := qoderWorkerRequest{root: root, chat: &chatInput{SessionID: "session"}, WorkPermission: workWorkspaceWrite}
 	e := qoderWorkerEvent{Name: "create", Command: "/usr/bin/printf", Arguments: []string{"hello"}, Limit: 3}
 	if r.canRunTerminal(ctx) {
