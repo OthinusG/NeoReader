@@ -26,6 +26,17 @@ type translationChapterStatus struct {
 	Unparsed int `json:"unparsed"`
 	// Parsing reports that the chapter's pages are being parsed on request.
 	Parsing bool `json:"parsing"`
+	// Reading position within the current chapter and the whole book (0..1).
+	ChapterProgress *float64 `json:"chapterProgress,omitempty"`
+	BookProgress    *float64 `json:"bookProgress,omitempty"`
+}
+
+func epubBlocksWeight(blocks epubTranslationDocument) int {
+	total := 0
+	for _, b := range blocks {
+		total += max(1, utf16Length(b.Text))
+	}
+	return total
 }
 
 func countTranslationStatus(out *translationChapterStatus, items []TranslationBlock) {
@@ -86,7 +97,7 @@ func (s *Server) translationChapterState(w http.ResponseWriter, r *http.Request)
 			fail(w, 500, "无法读取 EPUB 正文")
 			return
 		}
-		from, to, title, err := s.epubTranslationChapter(d.ID, blocks, *req.Location)
+		from, to, current, title, err := s.epubTranslationChapterAt(d.ID, blocks, *req.Location)
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -105,6 +116,12 @@ func (s *Server) translationChapterState(w http.ResponseWriter, r *http.Request)
 		if out.Title == "" {
 			out.Title = chapterOpening(chapter)
 		}
+		chapterTotal := epubBlocksWeight(chapter)
+		bookTotal := epubBlocksWeight(blocks)
+		chapterProgress := float64(epubBlocksWeight(blocks[from:current])) / float64(max(1, chapterTotal))
+		bookProgress := float64(epubBlocksWeight(blocks[:current])) / float64(max(1, bookTotal))
+		out.ChapterProgress = &chapterProgress
+		out.BookProgress = &bookProgress
 		respond(w, 200, out)
 		return
 	}

@@ -15,6 +15,22 @@ const fixture = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
   ready: undefined as ReaderAdapter | undefined,
   translations: [] as TranslationBlock[],
+  chapterStatus: undefined as
+    | {
+        key: string;
+        title: string;
+        total: number;
+        idle: number;
+        pending: number;
+        running: number;
+        complete: number;
+        failed: number;
+        unparsed: number;
+        parsing: boolean;
+        chapterProgress?: number;
+        bookProgress?: number;
+      }
+    | undefined,
   push: undefined as
     | ((
         event:
@@ -29,6 +45,7 @@ vi.mock("@neoread/api", () => ({
     epubBlocks: vi.fn(async () => blocks),
     assistance: vi.fn(async () => undefined),
     setAssistance: vi.fn(),
+    chapterTranslationStatus: vi.fn(async () => fixture.chapterStatus),
     translateEPUBChapter: vi.fn(),
     translationStream: vi.fn(
       async (
@@ -222,6 +239,25 @@ async function click(label: string) {
 }
 
 it("shows the chapter title and toggles chapter or book progress", async () => {
+  const waitForStatus = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 520));
+    });
+  fixture.chapterStatus = {
+    key: "p1-b1",
+    title: "序章",
+    total: 1,
+    idle: 1,
+    pending: 0,
+    running: 0,
+    complete: 0,
+    failed: 0,
+    unparsed: 0,
+    parsing: false,
+    chapterProgress: 0,
+    bookProgress: 0,
+  };
+  await waitForStatus();
   const chapterElement = () =>
     host.querySelector<HTMLElement>(".epub-reading-indicator-chapter");
   const chapter = () => chapterElement()?.textContent;
@@ -232,33 +268,126 @@ it("shows the chapter title and toggles chapter or book progress", async () => {
   expect(progress().textContent).toBe("本章 0%");
   await act(async () => progress().click());
   expect(progress().textContent).toBe("全书 0%");
-  await act(async () =>
+
+  fixture.chapterStatus = {
+    ...fixture.chapterStatus,
+    chapterProgress: 0.5,
+    bookProgress: 0.25,
+  };
+  await act(async () => {
     fixture.events!.location(
       { type: "epub", href: "a.xhtml", progression: 0.5 },
       0.25,
-    ),
-  );
+    );
+  });
+  await waitForStatus();
   expect(progress().textContent).toBe("全书 25%");
   await act(async () => progress().click());
   expect(progress().textContent).toBe("本章 50%");
-  await act(async () =>
-    fixture.events!.location(
-      { type: "epub", href: "b.xhtml", progression: 0.5 },
-      0.75,
-    ),
-  );
+
+  fixture.chapterStatus = {
+    ...fixture.chapterStatus,
+    key: "e-b",
+    title: "第二章 这是一个超过十字符的标题",
+    chapterProgress: 0.5,
+    bookProgress: 0.75,
+  };
+  await act(async () => {
+    await fixture.ready!.goTo({
+      type: "epub",
+      href: "b.xhtml",
+      progression: 0.5,
+    });
+  });
+  await waitForStatus();
   expect(chapter()).toBe("第二章 这是一个超过...");
   expect(chapterElement()?.title).toBe("第二章 这是一个超过十字符的标题");
   expect(progress().textContent).toBe("本章 50%");
   expect(progress().getAttribute("aria-label")).toContain(
     "本章阅读进度，点击切换为全书阅读进度",
   );
+  fixture.chapterStatus = undefined;
 });
 
 it("caps chapter titles at ten characters before adding an ellipsis", () => {
   expect(truncateChapterTitle("1234567890")).toBe("1234567890");
   expect(truncateChapterTitle("12345678901")).toBe("1234567890...");
   expect(truncateChapterTitle("😀".repeat(11))).toBe(`${"😀".repeat(10)}...`);
+});
+
+it("shows a temporary link return button, preserves first origin, returns, and dismisses after scrolling a viewport per pane", async () => {
+  await click("重排");
+  const origin: import("@neoread/core").EPUBLocation = {
+    type: "epub",
+    href: "a.xhtml",
+    blockId: "p1-b1",
+    progression: 0.25,
+  };
+  const secondOrigin: import("@neoread/core").EPUBLocation = {
+    type: "epub",
+    href: "b.xhtml",
+    blockId: "e-b",
+    progression: 0.5,
+  };
+  const returnButton = () =>
+    host.querySelector<HTMLButtonElement>(".epub-link-return");
+  expect(returnButton()).toBeNull();
+
+  await act(async () => fixture.events!.internalLink?.(origin));
+  expect(returnButton()).not.toBeNull();
+  // Chained jump keeps the first origin.
+  await act(async () => fixture.events!.internalLink?.(secondOrigin));
+  await act(async () => returnButton()!.click());
+  expect(adapter.goTo).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: "epub",
+      href: "a.xhtml",
+      blockId: "p1-b1",
+    }),
+  );
+  expect(returnButton()).toBeNull();
+
+  // Dismisses only after scrolling >= clientHeight inside a single pane.
+  await act(async () => fixture.events!.internalLink?.(origin));
+  const sourceScroller = host.querySelector<HTMLElement>(".epub-web-reader")!;
+  const translationScroller = host.querySelector<HTMLElement>(
+    ".translation-document",
+  )!;
+  Object.defineProperty(sourceScroller, "clientHeight", {
+    value: 400,
+    configurable: true,
+  });
+  Object.defineProperty(translationScroller, "clientHeight", {
+    value: 400,
+    configurable: true,
+  });
+  sourceScroller.scrollTop = 100;
+  translationScroller.scrollTop = 100;
+  await act(async () =>
+    fixture.events!.location(
+      { type: "epub", href: "b.xhtml", progression: 0 },
+      0.5,
+    ),
+  );
+  // 250px in each pane (500px combined) must not dismiss because neither pane scrolled 400px.
+  await act(async () => {
+    sourceScroller.scrollTop = 350;
+    sourceScroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+    translationScroller.scrollTop = 350;
+    translationScroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  expect(returnButton()).not.toBeNull();
+  await act(async () => {
+    sourceScroller.scrollTop = 520;
+    sourceScroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  expect(returnButton()).toBeNull();
+
+  // Explicit navigation clears the return button.
+  await act(async () => fixture.events!.internalLink?.(origin));
+  expect(returnButton()).not.toBeNull();
+  await act(async () => fixture.ready!.goTo({ type: "epub", href: "b.xhtml" }));
+  expect(returnButton()).toBeNull();
 });
 
 it("keeps full mixed selection text for chat and independent annotation parts", async () => {

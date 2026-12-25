@@ -4264,6 +4264,10 @@ export interface paths {
                             unparsed: number;
                             /** @description The range's pages are being parsed on request. */
                             parsing: boolean;
+                            /** @description EPUB reading progress within the current chapter (0..1). */
+                            chapterProgress?: number;
+                            /** @description EPUB reading progress within the whole book (0..1). */
+                            bookProgress?: number;
                         };
                     };
                 };

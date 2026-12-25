@@ -127,9 +127,14 @@ func epubFragmentBlocks(href, source string) (map[string]string, error) {
 // entries define chapters; a single book-title parent delegates to its
 // children, as for PDF. Without a TOC the title is empty.
 func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocument, location EPUBReadingLocation) (int, int, string, error) {
+	from, to, _, title, err := s.epubTranslationChapterAt(id, blocks, location)
+	return from, to, title, err
+}
+
+func (s *Server) epubTranslationChapterAt(id string, blocks epubTranslationDocument, location EPUBReadingLocation) (int, int, int, string, error) {
 	manifest, err := s.readerManifest(id)
 	if err != nil {
-		return 0, 0, "", err
+		return 0, 0, 0, "", err
 	}
 	byID := map[string]int{}
 	files := map[string]int{}
@@ -189,12 +194,12 @@ func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocumen
 	}
 	current, err := resolve(location.Href)
 	if err != nil {
-		return 0, 0, "", err
+		return 0, 0, 0, "", err
 	}
 	if location.BlockID != "" {
 		i, ok := byID[location.BlockID]
 		if !ok || blocks[i].Location.Href != strings.Split(location.Href, "#")[0] {
-			return 0, 0, "", fmt.Errorf("段落不属于当前章节")
+			return 0, 0, 0, "", fmt.Errorf("段落不属于当前章节")
 		}
 		current = i
 	}
@@ -213,7 +218,7 @@ func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocumen
 		for _, entry := range entries {
 			index, e := resolve(entry.Href)
 			if e != nil {
-				return 0, 0, "", fmt.Errorf("无法确定目录章节范围：%w", e)
+				return 0, 0, 0, "", fmt.Errorf("无法确定目录章节范围：%w", e)
 			}
 			starts = append(starts, index)
 			if _, ok := titles[index]; !ok {
@@ -231,7 +236,7 @@ func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocumen
 			break
 		}
 	}
-	return from, to, titles[from], nil
+	return from, to, current, titles[from], nil
 }
 
 type epubTranslationRange struct {

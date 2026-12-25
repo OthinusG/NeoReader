@@ -32,7 +32,6 @@ import type {
   ReaderSelection,
   Processing,
   TranslationBlock,
-  TOCItem,
 } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -72,11 +71,11 @@ import { epubOrderKey } from "../readers/card-blocks";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
-import { flattenTOC } from "../navigation-model";
 import {
   createEPUBReadingIndicatorStore,
   EPUBReadingIndicator,
 } from "./EpubReadingIndicator";
+import { EPUBLinkReturn } from "./EPUBLinkReturn";
 import { t } from "../i18n";
 import { translationDetail } from "./failure";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
@@ -131,7 +130,6 @@ export function EPUBReadingView({
   );
   const indicator = useMemo(() => createEPUBReadingIndicatorStore(), [doc.id]);
   const chapterInfo = useRef<EPUBChapter[]>([]);
-  const tocInfo = useRef<TOCItem[]>([]);
   const layoutRevision = processing?.layoutRevision;
   const {
     translations,
@@ -145,6 +143,14 @@ export function EPUBReadingView({
   );
   const root = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
+  const [linkReturnVisible, setLinkReturnVisible] = useState(false);
+  const linkReturnOrigin = useRef<EPUBLocation | undefined>(undefined);
+  const linkReturnScroll = useRef({
+    pending: false,
+    distances: new WeakMap<HTMLElement, number>(),
+    tops: new WeakMap<HTMLElement, number>(),
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  });
   const [sentenceEngine, setSentenceEngine] = useState<ReaderAdapter>();
   const viewportAnchor = useRef<{ id: string; top: number } | undefined>(
     undefined,
@@ -312,18 +318,6 @@ export function EPUBReadingView({
     processing,
     assets,
   };
-  const tocTitle = (location: EPUBLocation) => {
-    const chapter = location.href.split("#")[0];
-    const entries = tocInfo.current.flatMap((item) =>
-      item.location.type === "epub"
-        ? [{ href: item.location.href, label: item.label.trim() }]
-        : [],
-    );
-    const entry =
-      entries.find((item) => item.href === location.href) ??
-      entries.find((item) => item.href.split("#")[0] === chapter);
-    return entry?.label ?? "";
-  };
   const updateIndicator = (location: EPUBLocation, percent?: number) => {
     const chapters = chapterInfo.current;
     const href = location.href.split("#")[0];
@@ -335,7 +329,7 @@ export function EPUBReadingView({
       (block) => block.location.href === href,
     );
     const block = epubBlocksAt(location, current)[0];
-    const chapterProgress = clampReadingProgress(
+    const fallbackChapterProgress = clampReadingProgress(
       location.progression ??
         (block && current.length
           ? current.indexOf(block) / Math.max(1, current.length)
@@ -346,18 +340,107 @@ export function EPUBReadingView({
       .slice(0, Math.max(0, index))
       .reduce((total, item) => total + weight(item), 0);
     const total = chapters.reduce((sum, item) => sum + weight(item), 0);
-    const bookProgress = clampReadingProgress(
+    const fallbackBookProgress = clampReadingProgress(
       percent ??
         (preceding +
-          chapterProgress * (currentChapter ? weight(currentChapter) : 1)) /
+          fallbackChapterProgress *
+            (currentChapter ? weight(currentChapter) : 1)) /
           Math.max(1, total),
     );
     indicator.set({
-      chapterTitle: tocTitle(location),
-      chapterPercent: readingPercent(chapterProgress),
-      bookPercent: readingPercent(bookProgress),
+      chapterTitle: chapterStatus?.title ?? "",
+      chapterPercent: readingPercent(fallbackChapterProgress),
+      bookPercent: readingPercent(fallbackBookProgress),
     });
   };
+  useEffect(() => {
+    if (!chapterStatus) return;
+    const current = indicator.getSnapshot();
+    indicator.set({
+      chapterTitle: chapterStatus.title,
+      chapterPercent:
+        chapterStatus.chapterProgress !== undefined
+          ? readingPercent(chapterStatus.chapterProgress)
+          : current.chapterPercent,
+      bookPercent:
+        chapterStatus.bookProgress !== undefined
+          ? readingPercent(chapterStatus.bookProgress)
+          : current.bookPercent,
+    });
+  }, [chapterStatus, indicator]);
+  const clearLinkReturn = useCallback(() => {
+    linkReturnOrigin.current = undefined;
+    const tracker = linkReturnScroll.current;
+    tracker.pending = false;
+    tracker.distances = new WeakMap();
+    tracker.tops = new WeakMap();
+    if (tracker.timer) clearTimeout(tracker.timer);
+    tracker.timer = undefined;
+    setLinkReturnVisible(false);
+  }, []);
+  const settleLinkReturnScroll = useCallback(() => {
+    const tracker = linkReturnScroll.current;
+    if (!tracker.pending) return;
+    tracker.pending = false;
+    tracker.distances = new WeakMap();
+    tracker.tops = new WeakMap();
+    if (tracker.timer) clearTimeout(tracker.timer);
+    tracker.timer = undefined;
+    const scrollers = root.current?.querySelectorAll<HTMLElement>(
+      ".epub-web-reader, .translation-document",
+    );
+    for (const scroller of scrollers ?? [])
+      tracker.tops.set(scroller, scroller.scrollTop);
+  }, []);
+  const showLinkReturn = (origin: EPUBLocation) => {
+    if (!linkReturnOrigin.current) {
+      linkReturnOrigin.current = structuredClone(origin);
+      setLinkReturnVisible(true);
+    }
+    const tracker = linkReturnScroll.current;
+    tracker.pending = true;
+    tracker.distances = new WeakMap();
+    tracker.tops = new WeakMap();
+    if (tracker.timer) clearTimeout(tracker.timer);
+    tracker.timer = setTimeout(() => {
+      tracker.timer = undefined;
+      settleLinkReturnScroll();
+    }, 2000);
+  };
+  useEffect(() => {
+    const host = root.current;
+    if (!host) return;
+    const tracker = linkReturnScroll.current;
+    const onScroll = (event: Event) => {
+      if (!linkReturnOrigin.current || tracker.pending) return;
+      const target = event.target;
+      if (
+        !(target instanceof HTMLElement) ||
+        !target.matches(".epub-web-reader, .translation-document")
+      )
+        return;
+      const previous = tracker.tops.get(target);
+      tracker.tops.set(target, target.scrollTop);
+      if (previous === undefined) return;
+      const delta = Math.abs(target.scrollTop - previous);
+      if (!delta) return;
+      const distance = (tracker.distances.get(target) ?? 0) + delta;
+      tracker.distances.set(target, distance);
+      if (target.clientHeight > 0 && distance >= target.clientHeight) {
+        clearLinkReturn();
+      }
+    };
+    host.addEventListener("scroll", onScroll, true);
+    return () => host.removeEventListener("scroll", onScroll, true);
+  }, [clearLinkReturn]);
+  useEffect(() => {
+    clearLinkReturn();
+    return () => {
+      const tracker = linkReturnScroll.current;
+      if (tracker.timer) clearTimeout(tracker.timer);
+      tracker.timer = undefined;
+    };
+  }, [doc.id, clearLinkReturn]);
   useSentenceMarks(
     root,
     sentenceEngine,
@@ -588,6 +671,7 @@ export function EPUBReadingView({
   };
   const go = async (location: DocumentLocation, jump = false) => {
     if (location.type !== "epub") return;
+    clearLinkReturn();
     settled.cancel();
     clear();
     input(
@@ -905,6 +989,12 @@ export function EPUBReadingView({
       .then(refreshChapter)
       .catch((e) => toast.error(e.message));
   };
+  const backFromLink = () => {
+    const origin = linkReturnOrigin.current;
+    if (!origin) return;
+    clearLinkReturn();
+    void go(origin).catch((e) => toast.error((e as Error).message));
+  };
   // A book in the reader's first language has nothing to translate or compare:
   // its only mode is the original, so the toolbar offers nothing.
   const toolbar = nativeLanguage ? null : (
@@ -939,7 +1029,6 @@ export function EPUBReadingView({
       onReady={(adapter, toc) => {
         engine.current = adapter;
         chapterInfo.current = adapter.getEPUBChapters?.() ?? [];
-        tocInfo.current = flattenTOC(toc);
         setSentenceEngine(adapter);
         const initial = adapter.getLocation();
         if (initial?.type === "epub") {
@@ -982,6 +1071,10 @@ export function EPUBReadingView({
       }}
       events={{
         ...events,
+        internalLink: (origin) => {
+          events.internalLink?.(origin);
+          if (origin.type === "epub") showLinkReturn(origin);
+        },
         epubBlockAction: (block, action) => {
           const { reflow, translations, events } = live.current;
           if (reflow && action === "copy" && !block.image) {
@@ -1043,6 +1136,7 @@ export function EPUBReadingView({
           }
         },
         location: (location, percent) => {
+          settleLinkReturnScroll();
           if (
             location.type !== "epub" ||
             side.current === "translation" ||
@@ -1381,6 +1475,7 @@ export function EPUBReadingView({
         }
       />
       <EPUBReadingIndicator key={doc.id} store={indicator} />
+      {linkReturnVisible && <EPUBLinkReturn onBack={backFromLink} />}
     </div>
   );
 }

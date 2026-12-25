@@ -313,6 +313,7 @@
   "全书 {{percent}}%": "Book {{percent}}%",
   "本章阅读进度，点击切换为全书阅读进度": "Chapter progress; click to show book progress",
   "全书阅读进度，点击切换为本章阅读进度": "Book progress; click to show chapter progress",
+  "返回上一位置": "Back to previous position",
   "翻译_action": "Translate",
   "阅读数据保存超时，请重试。": "Saving reading data timed out. Try again."
 }
