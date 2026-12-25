@@ -205,6 +205,37 @@ async function click(label: string) {
   await act(async () => button.click());
 }
 
+it("shows the chapter title and toggles chapter or book progress", async () => {
+  const chapter = () =>
+    host.querySelector(".epub-reading-indicator-chapter")?.textContent;
+  const progress = () =>
+    host.querySelector<HTMLButtonElement>(".epub-reading-indicator-progress")!;
+  expect(chapter()).toBe("a.xhtml");
+  expect(progress().textContent).toBe("本章 0%");
+  await act(async () => progress().click());
+  expect(progress().textContent).toBe("全书 0%");
+  await act(async () =>
+    fixture.events!.location(
+      { type: "epub", href: "a.xhtml", progression: 0.5 },
+      0.25,
+    ),
+  );
+  expect(progress().textContent).toBe("全书 25%");
+  await act(async () => progress().click());
+  expect(progress().textContent).toBe("本章 50%");
+  await act(async () =>
+    fixture.events!.location(
+      { type: "epub", href: "b.xhtml", progression: 0.5 },
+      0.75,
+    ),
+  );
+  expect(chapter()).toBe("b.xhtml");
+  expect(progress().textContent).toBe("本章 50%");
+  expect(progress().getAttribute("aria-label")).toContain(
+    "本章阅读进度，点击切换为全书阅读进度",
+  );
+});
+
 it("keeps full mixed selection text for chat and independent annotation parts", async () => {
   await click("重排");
   const source = host.querySelector('[data-epub-run="p1-b1"]')!;

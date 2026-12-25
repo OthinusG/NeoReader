@@ -23,6 +23,7 @@ import {
 import { createPortal } from "react-dom";
 import type {
   DocumentLocation,
+  EPUBChapter,
   EPUBLocation,
   EPUBReadingBlock,
   ReaderAdapter,
@@ -70,6 +71,10 @@ import { epubOrderKey } from "../readers/card-blocks";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
+import {
+  createEPUBReadingIndicatorStore,
+  EPUBReadingIndicator,
+} from "./EpubReadingIndicator";
 import { t } from "../i18n";
 import { translationDetail } from "./failure";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
@@ -85,6 +90,9 @@ function chapterAnchor(location: EPUBLocation): EPUBLocation {
     ? { type: "epub", href: location.href, blockId: location.blockId }
     : { type: "epub", href: location.href, progression: location.progression };
 }
+const clampReadingProgress = (value: number) => Math.max(0, Math.min(1, value));
+const readingPercent = (value: number) =>
+  Math.round(clampReadingProgress(value) * 100);
 export function EPUBReadingView({
   document: doc,
   active = true,
@@ -119,6 +127,8 @@ export function EPUBReadingView({
   const [chapter, setChapter] = useState(
     doc.progress?.type === "epub" ? doc.progress.href.split("#")[0] : "",
   );
+  const indicator = useMemo(() => createEPUBReadingIndicatorStore(), [doc.id]);
+  const chapterInfo = useRef<EPUBChapter[]>([]);
   const layoutRevision = processing?.layoutRevision;
   const {
     translations,
@@ -298,6 +308,43 @@ export function EPUBReadingView({
     reflow,
     processing,
     assets,
+  };
+  const updateIndicator = (location: EPUBLocation, percent?: number) => {
+    const chapters = chapterInfo.current;
+    const href = location.href.split("#")[0];
+    const index = chapters.findIndex(
+      (item) => item.href.split("#")[0] === href,
+    );
+    const currentChapter = index >= 0 ? chapters[index] : undefined;
+    const current = live.current.blocks.filter(
+      (block) => block.location.href === href,
+    );
+    const block = epubBlocksAt(location, current)[0];
+    const chapterProgress = clampReadingProgress(
+      location.progression ??
+        (block && current.length
+          ? current.indexOf(block) / Math.max(1, current.length)
+          : 0),
+    );
+    const weight = (item: EPUBChapter) => Math.max(1, item.characters);
+    const preceding = chapters
+      .slice(0, Math.max(0, index))
+      .reduce((total, item) => total + weight(item), 0);
+    const total = chapters.reduce((sum, item) => sum + weight(item), 0);
+    const bookProgress = clampReadingProgress(
+      percent ??
+        (preceding +
+          chapterProgress * (currentChapter ? weight(currentChapter) : 1)) /
+          Math.max(1, total),
+    );
+    indicator.set({
+      chapterTitle: currentChapter
+        ? currentChapter.title.trim() ||
+          t("第 {{number}} 章", { number: currentChapter.index + 1 })
+        : "",
+      chapterPercent: readingPercent(chapterProgress),
+      bookPercent: readingPercent(bookProgress),
+    });
   };
   useSentenceMarks(
     root,
@@ -503,7 +550,7 @@ export function EPUBReadingView({
   const updateLocation = (location: EPUBLocation) => {
     position.current = location;
     setChapter(location.href.split("#")[0]);
-    const chapters = engine.current?.getEPUBChapters?.() ?? [];
+    const chapters = chapterInfo.current;
     const index = chapters.findIndex(
       (c) => c.href === location.href.split("#")[0],
     );
@@ -519,15 +566,13 @@ export function EPUBReadingView({
       .slice(0, Math.max(0, index))
       .reduce((n, c) => n + weight(c), 0);
     const total = chapters.reduce((n, c) => n + weight(c), 0);
-    live.current.events.location(
-      location,
-      Math.min(
-        1,
-        (preceding +
-          progress * (chapters[index] ? weight(chapters[index]) : 1)) /
-          Math.max(1, total),
-      ),
+    const percent = Math.min(
+      1,
+      (preceding + progress * (chapters[index] ? weight(chapters[index]) : 1)) /
+        Math.max(1, total),
     );
+    updateIndicator(location, percent);
+    live.current.events.location(location, percent);
   };
   const go = async (location: DocumentLocation, jump = false) => {
     if (location.type !== "epub") return;
@@ -881,12 +926,14 @@ export function EPUBReadingView({
       annotations={annotations}
       onReady={(adapter, toc) => {
         engine.current = adapter;
+        chapterInfo.current = adapter.getEPUBChapters?.() ?? [];
         setSentenceEngine(adapter);
         const initial = adapter.getLocation();
         if (initial?.type === "epub") {
           position.current = initial;
           if (initial.href) placeAnchor(initial);
           setChapter(initial.href.split("#")[0]);
+          updateIndicator(initial);
         }
         const overrides: Partial<ReaderAdapter> = {
           goTo: go,
@@ -969,6 +1016,7 @@ export function EPUBReadingView({
           }
           live.current.blocks = items;
           setBlocks(items);
+          updateIndicator(position.current);
         },
         epubInteraction: () => {
           if (live.current.mode === "translation" && !live.current.reflow)
@@ -996,6 +1044,7 @@ export function EPUBReadingView({
             return;
           position.current = location;
           setChapter(location.href.split("#")[0]);
+          updateIndicator(location, percent);
           driftAnchor(location);
           live.current.events.location(location, percent);
         },
@@ -1318,6 +1367,7 @@ export function EPUBReadingView({
           </div>
         }
       />
+      <EPUBReadingIndicator key={doc.id} store={indicator} />
     </div>
   );
 }

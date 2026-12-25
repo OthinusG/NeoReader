@@ -309,6 +309,10 @@
   "与「{{name}}」冲突，请换一个。": "Conflicts with “{{name}}”. Choose another.",
   "尚未开始": "Not started",
   "章节进度 {{percent}}%": "Chapter progress {{percent}}%",
+  "本章 {{percent}}%": "Chapter {{percent}}%",
+  "全书 {{percent}}%": "Book {{percent}}%",
+  "本章阅读进度，点击切换为全书阅读进度": "Chapter progress; click to show book progress",
+  "全书阅读进度，点击切换为本章阅读进度": "Book progress; click to show chapter progress",
   "翻译_action": "Translate",
   "阅读数据保存超时，请重试。": "Saving reading data timed out. Try again."
 }
