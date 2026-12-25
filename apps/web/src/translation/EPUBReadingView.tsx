@@ -32,6 +32,7 @@ import type {
   ReaderSelection,
   Processing,
   TranslationBlock,
+  TOCItem,
 } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -71,6 +72,7 @@ import { epubOrderKey } from "../readers/card-blocks";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
+import { flattenTOC } from "../navigation-model";
 import {
   createEPUBReadingIndicatorStore,
   EPUBReadingIndicator,
@@ -129,6 +131,7 @@ export function EPUBReadingView({
   );
   const indicator = useMemo(() => createEPUBReadingIndicatorStore(), [doc.id]);
   const chapterInfo = useRef<EPUBChapter[]>([]);
+  const tocInfo = useRef<TOCItem[]>([]);
   const layoutRevision = processing?.layoutRevision;
   const {
     translations,
@@ -309,6 +312,18 @@ export function EPUBReadingView({
     processing,
     assets,
   };
+  const tocTitle = (location: EPUBLocation) => {
+    const chapter = location.href.split("#")[0];
+    const entries = tocInfo.current.flatMap((item) =>
+      item.location.type === "epub"
+        ? [{ href: item.location.href, label: item.label.trim() }]
+        : [],
+    );
+    const entry =
+      entries.find((item) => item.href === location.href) ??
+      entries.find((item) => item.href.split("#")[0] === chapter);
+    return entry?.label ?? "";
+  };
   const updateIndicator = (location: EPUBLocation, percent?: number) => {
     const chapters = chapterInfo.current;
     const href = location.href.split("#")[0];
@@ -338,10 +353,7 @@ export function EPUBReadingView({
           Math.max(1, total),
     );
     indicator.set({
-      chapterTitle: currentChapter
-        ? currentChapter.title.trim() ||
-          t("第 {{number}} 章", { number: currentChapter.index + 1 })
-        : "",
+      chapterTitle: tocTitle(location),
       chapterPercent: readingPercent(chapterProgress),
       bookPercent: readingPercent(bookProgress),
     });
@@ -927,6 +939,7 @@ export function EPUBReadingView({
       onReady={(adapter, toc) => {
         engine.current = adapter;
         chapterInfo.current = adapter.getEPUBChapters?.() ?? [];
+        tocInfo.current = flattenTOC(toc);
         setSentenceEngine(adapter);
         const initial = adapter.getLocation();
         if (initial?.type === "epub") {

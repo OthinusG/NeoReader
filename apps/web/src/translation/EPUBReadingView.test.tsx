@@ -8,6 +8,7 @@ import {
   type ReaderAdapter,
   type ReaderEvents,
   type ReaderTheme,
+  type TOCItem,
   type TranslationBlock,
 } from "@neoread/core";
 const fixture = vi.hoisted(() => ({
@@ -51,9 +52,23 @@ vi.mock("@neoread/api", () => ({
 vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <p>{content}</p>,
 }));
+const toc: TOCItem[] = [
+  {
+    id: "a",
+    label: "序章",
+    location: { type: "epub", href: "a.xhtml" },
+    children: [],
+  },
+  {
+    id: "b",
+    label: "第二章 这是一个超过十字符的标题",
+    location: { type: "epub", href: "b.xhtml#part" },
+    children: [],
+  },
+];
 const adapter = {
   open: vi.fn(async () => {}),
-  getTOC: vi.fn(async () => []),
+  getTOC: vi.fn(async () => toc),
   getLocation: () => ({ type: "epub", href: "a.xhtml" }),
   goTo: vi.fn(async () => {}),
   next: vi.fn(async () => {}),
@@ -90,13 +105,13 @@ vi.mock("../ReaderView", () => ({
     theme,
   }: {
     events: ReaderEvents;
-    onReady: (a: ReaderAdapter, t: []) => void;
+    onReady: (a: ReaderAdapter, toc: TOCItem[]) => void;
     theme: ReaderTheme;
   }) => {
     fixture.events = events;
     useEffect(() => {
       events.epubBlocksChanged?.(blocks);
-      onReady(adapter, []);
+      onReady(adapter, toc);
     }, []);
     return theme.textReflow ? (
       <div className="epub-web-reader">
@@ -113,6 +128,7 @@ vi.mock("../ReaderView", () => ({
 }));
 import { useReaderStore } from "../store";
 import { EPUBReadingView } from "./EPUBReadingView";
+import { truncateChapterTitle } from "./EpubReadingIndicator";
 import type { ReadingMode } from "./reading-mode";
 const blocks: import("@neoread/core").EPUBReadingBlock[] = [
   "a.xhtml",
@@ -206,11 +222,13 @@ async function click(label: string) {
 }
 
 it("shows the chapter title and toggles chapter or book progress", async () => {
-  const chapter = () =>
-    host.querySelector(".epub-reading-indicator-chapter")?.textContent;
+  const chapterElement = () =>
+    host.querySelector<HTMLElement>(".epub-reading-indicator-chapter");
+  const chapter = () => chapterElement()?.textContent;
   const progress = () =>
     host.querySelector<HTMLButtonElement>(".epub-reading-indicator-progress")!;
-  expect(chapter()).toBe("a.xhtml");
+  expect(chapter()).toBe("序章");
+  expect(chapterElement()?.title).toBe("序章");
   expect(progress().textContent).toBe("本章 0%");
   await act(async () => progress().click());
   expect(progress().textContent).toBe("全书 0%");
@@ -229,11 +247,18 @@ it("shows the chapter title and toggles chapter or book progress", async () => {
       0.75,
     ),
   );
-  expect(chapter()).toBe("b.xhtml");
+  expect(chapter()).toBe("第二章 这是一个超过...");
+  expect(chapterElement()?.title).toBe("第二章 这是一个超过十字符的标题");
   expect(progress().textContent).toBe("本章 50%");
   expect(progress().getAttribute("aria-label")).toContain(
     "本章阅读进度，点击切换为全书阅读进度",
   );
+});
+
+it("caps chapter titles at ten characters before adding an ellipsis", () => {
+  expect(truncateChapterTitle("1234567890")).toBe("1234567890");
+  expect(truncateChapterTitle("12345678901")).toBe("1234567890...");
+  expect(truncateChapterTitle("😀".repeat(11))).toBe(`${"😀".repeat(10)}...`);
 });
 
 it("keeps full mixed selection text for chat and independent annotation parts", async () => {

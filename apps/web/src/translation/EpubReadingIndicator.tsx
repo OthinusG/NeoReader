@@ -19,6 +19,15 @@ const empty: EPUBReadingIndicatorState = {
   bookPercent: 0,
 };
 
+export const MAX_CHAPTER_TITLE_LENGTH = 10;
+
+export function truncateChapterTitle(title: string): string {
+  const characters = Array.from(title);
+  return characters.length > MAX_CHAPTER_TITLE_LENGTH
+    ? `${characters.slice(0, MAX_CHAPTER_TITLE_LENGTH).join("")}...`
+    : title;
+}
+
 export function createEPUBReadingIndicatorStore(): EPUBReadingIndicatorStore {
   let snapshot = empty;
   const listeners = new Set<() => void>();
@@ -68,7 +77,7 @@ export function EPUBReadingIndicator({
         className="epub-reading-indicator-capsule epub-reading-indicator-chapter"
         title={state.chapterTitle}
       >
-        {state.chapterTitle}
+        {truncateChapterTitle(state.chapterTitle)}
       </span>
       <button
         type="button"
